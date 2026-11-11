@@ -1,0 +1,44 @@
+Так, заметки
+
+На VirtualBox пробросил в NAT ssh 127.0.0.1 2222 и api 127.0.0.1 8000. Сразу! А то перезапуск.
+
+### Запуск
+python -m uvicorn server.main:app --host 0.0.0.0 --port 8000 --reload
+
+### Для PyCharm пришлось сделать
+export LANG=C.UTF-8
+export LC_CTYPE=C.UTF-8
+locale charmap
+
+===========================================DATABASE======================================================================
+### PSQL main pwd 12003
+
+### Alembic
+### Создать Миграции python -m alembic init migrations | Выполнить python -m alembic revision --autogenerate -m "Create roles table"
+
+python -m alembic upgrade head
+python -m alembic current
+
+### Просмотр табл юзеров
+psql -h 127.0.0.1 -U gateway_app -d secure_gateway -W -c '\d users'
+
+psql -h 127.0.0.1 -U gateway_app -d secure_gateway -W -c \
+"SELECT u.username, r.code AS role, u.is_active
+ FROM users AS u
+ JOIN roles AS r ON r.id = u.role_id
+ ORDER BY u.username;"
+
+### Для ъэшей будет pwlib
+
+### Создание пользователя через консоль server/create_user
+
+python -m server.create_user \
+  --username admin \
+  --full-name "Имя Можно и Фамилия" \
+  --role security_admin
+
+Администратор стенда - 111111111111
+
+Оператор стенда      - 222222222222
+
+Аудитор стенда       - 333333333333

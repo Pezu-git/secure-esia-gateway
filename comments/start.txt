@@ -57,3 +57,7 @@ source .venv/bin/activate
 python -m pip install sqlalchemy alembic "psycopg[binary]" pydantic-settings
 
 python -m pip freeze > requirements.txt
+
+python -m pip install "pwdlib[argon2]"
+
+python -m pip freeze > requirements.txt

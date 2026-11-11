@@ -1,0 +1,8 @@
+### Просмотр табл юзеров
+psql -h 127.0.0.1 -U gateway_app -d secure_gateway -W -c '\d users'
+
+psql -h 127.0.0.1 -U gateway_app -d secure_gateway -W -c \
+"SELECT u.username, r.code AS role, u.is_active
+ FROM users AS u
+ JOIN roles AS r ON r.id = u.role_id
+ ORDER BY u.username;"
