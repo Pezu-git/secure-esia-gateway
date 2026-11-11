@@ -1,4 +1,8 @@
+### Запуск
+python -m uvicorn server.main:app --host 0.0.0.0 --port 8000 --reload
+
 ### Просмотр табл юзеров
+
 psql -h 127.0.0.1 -U gateway_app -d secure_gateway -W -c '\d users'
 
 psql -h 127.0.0.1 -U gateway_app -d secure_gateway -W -c \
