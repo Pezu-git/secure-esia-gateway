@@ -1,0 +1,8 @@
+py -m venv .venv
+
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+
+.\.venv\Scripts\python.exe -m pip install PySide6
+.\.venv\Scripts\python.exe -m pip freeze > requirements-client.txt
+
+### https://doc.qt.io/qtforpython-6/gettingstarted.html#getting-started

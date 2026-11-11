@@ -11,13 +11,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-
-ROLE_NAMES = {
-    "security_admin": "Администратор ИБ",
-    "operator": "Оператор",
-    "auditor": "Аудитор",
-}
-
+from client.constants import ROLE_NAMES
+from client.users_widget import UsersWidget
 
 class MainWindow(QMainWindow):
     """Показывает профиль вошедшего пользователя"""
@@ -63,6 +58,16 @@ class MainWindow(QMainWindow):
             )
             profile_layout.addRow(title, label)
 
+        self.users_widget: UsersWidget | None = None
+
+        if role_code == "security_admin":
+            self.users_widget = UsersWidget(
+                api_url=self.api_url,
+                token=self.access_token,
+                parent=self,
+            )
+            layout.addWidget(self.users_widget)
+
         layout.addStretch()
 
         logout_button = QPushButton("Выйти из учётной записи")
@@ -70,7 +75,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(logout_button)
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Завершает локальный сеанс и возвращает окно входа"""
+        """Останавливает запросы и возвращает окно входа."""
+        if self.users_widget is not None:
+            self.users_widget.stop()
+
         self.access_token = ""
         self.session_ended.emit()
         super().closeEvent(event)
