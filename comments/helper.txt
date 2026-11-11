@@ -6,3 +6,7 @@ psql -h 127.0.0.1 -U gateway_app -d secure_gateway -W -c \
  FROM users AS u
  JOIN roles AS r ON r.id = u.role_id
  ORDER BY u.username;"
+
+
+JWT Для подписи токенов
+python -c "import secrets; print(secrets.token_hex(32))"

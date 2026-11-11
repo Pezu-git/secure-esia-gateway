@@ -19,7 +19,9 @@ pycparser==3.12
 pydantic==2.14.3
 pydantic-settings==2.16.2
 pydantic_core==2.50.4
+PyJWT==2.15.1
 python-dotenv==1.2.4
+python-multipart==0.0.33
 SQLAlchemy==2.1.8
 starlette==1.10.0
 typing-inspection==0.4.5

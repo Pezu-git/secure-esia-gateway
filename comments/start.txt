@@ -61,3 +61,7 @@ python -m pip freeze > requirements.txt
 python -m pip install "pwdlib[argon2]"
 
 python -m pip freeze > requirements.txt
+
+### JWT
+python -m pip install PyJWT python-multipart
+python -m pip freeze > requirements.txt

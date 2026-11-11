@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     db_name: str = "secure_gateway"
     db_user: str = "gateway_app"
     db_password: SecretStr
+    jwt_secret: SecretStr
 
 
 settings = Settings()
