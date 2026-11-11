@@ -2,14 +2,16 @@
 
 from fastapi import FastAPI
 from pydantic import BaseModel
-from server.auth import router as auth_router
 
+from server.auth import router as auth_router
+from server.users import router as users_router
 app = FastAPI(
     title="Secure ESIA Gateway",
     description="API защищённого хранилища и демонстрационного стенда.",
     version="0.1.0",
 )
 app.include_router(auth_router)
+app.include_router(users_router)
 
 class HealthResponse(BaseModel):
     """Результат проверки доступности API."""
