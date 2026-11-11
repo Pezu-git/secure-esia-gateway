@@ -1,0 +1,59 @@
+Debian 13 trixie
+PyCharm 2025.1.1.1
+
+==========================PyCharm============================================
+На Windows бэк для шарма
+$catalog = Invoke-RestMethod 'https://data.services.jetbrains.com/products/releases?code=PCP&type=release'
+$release = $catalog.PCP |
+    Where-Object { $_.build -eq '251.25410.159' } |
+    Select-Object -First 1
+
+$release.downloads.linux.link
+==============================Preinstall========================================
+
+sudo apt update
+sudo apt install ssh
+sudo ssh-keygen -A
+sudo /usr/sbin/sshd -t
+sudo systemctl enable ssh
+sudo systemctl start ssh
+systemctl is-active ssh
+
+cd ~
+mkdir projects
+mkdir secure-esia-gateway
+
+sudo apt install git python3-venv
+
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install fastapi uvicorn
+python -m pip freeze > requirements.txt
+
+sudo apt install curl
+
+=========================Postgre=====================================
+
+sudo apt update
+sudo apt install postgresql postgresql-client
+sudo systemctl enable --now postgresql
+pg_lsclusters
+
+5432
+
+sudo -u postgres createuser \
+  --login \
+  --no-superuser \
+  --no-createdb \
+  --no-createrole \
+  --pwprompt \
+  gateway_app
+
+sudo -u postgres createdb --owner=gateway_app secure_gateway
+
+source .venv/bin/activate
+
+python -m pip install sqlalchemy alembic "psycopg[binary]" pydantic-settings
+
+python -m pip freeze > requirements.txt
