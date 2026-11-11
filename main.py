@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from client.main_window import MainWindow
+
 
 class LoginWindow(QWidget):
     """Окно входа с асинхронными запросами к API"""
@@ -26,6 +28,7 @@ class LoginWindow(QWidget):
 
         self.network = QNetworkAccessManager(self)
         self.access_token = ""
+        self.main_window: MainWindow | None = None
         self.api_url = ""
 
         self.address = QLineEdit("http://127.0.0.1:8000")
@@ -127,7 +130,7 @@ class LoginWindow(QWidget):
             reply.deleteLater()
 
     def receive_token(self, reply: QNetworkReply) -> None:
-        """Получает токен и запрашивает профиль пользователя."""
+        """Получает токен и запрашивает профиль пользователя"""
         data = self.read_response(reply)
         if data is None:
             return
@@ -150,17 +153,47 @@ class LoginWindow(QWidget):
         )
 
     def receive_profile(self, reply: QNetworkReply) -> None:
-        """Показывает пользователя и роль, полученные от API."""
+        """Открывает главное окно после получения профиля."""
         data = self.read_response(reply)
         if data is None:
             return
 
-        self.message.setText(
-            f"Вход выполнен.\n"
-            f"Пользователь: {data.get('full_name', '')}\n"
-            f"Роль: {data.get('role', '')}"
+        required_fields = ("id", "username", "full_name", "role")
+        if (
+                not isinstance(data.get("id"), int)
+                or any(
+            not isinstance(data.get(field), str)
+            for field in required_fields[1:]
         )
+        ):
+            self.message.setText("Сервер вернул некорректный профиль.")
+            self.access_token = ""
+            self.login_button.setEnabled(True)
+            return
+
+        self.main_window = MainWindow(
+            api_url=self.api_url,
+            access_token=self.access_token,
+            profile=data,
+        )
+        self.main_window.session_ended.connect(self.return_to_login)
+
+        # Передача токена главному окну и скрыть его из окна входа
+        self.access_token = ""
+        self.password.clear()
         self.login_button.setEnabled(True)
+
+        self.main_window.show()
+        self.hide()
+
+    def return_to_login(self) -> None:
+        """Возвращает форму входа после завершения сеанса."""
+        self.access_token = ""
+        self.password.clear()
+        self.message.setText("Сеанс завершён. Введите учётные данные.")
+        self.show()
+        self.raise_()
+        self.activateWindow()
 
 
 def main() -> None:
