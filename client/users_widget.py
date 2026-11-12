@@ -16,8 +16,10 @@ from PySide6.QtWidgets import (
 )
 
 from client.constants import ROLE_NAMES
-from PySide6.QtWidgets import QDialog
 from client.create_user_dialog import CreateUserDialog
+from PySide6.QtWidgets import QDialog
+from PySide6.QtCore import QByteArray, Qt
+from PySide6.QtWidgets import QMessageBox
 
 
 class UsersWidget(QWidget):
@@ -25,10 +27,17 @@ class UsersWidget(QWidget):
 
     PAGE_SIZE = 50
 
-    def __init__(self, api_url: str, token: str, parent=None) -> None:
+    def __init__(
+            self,
+            api_url: str,
+            token: str,
+            current_user_id: int,
+            parent=None
+    ) -> None:
         super().__init__(parent)
         self.api_url = api_url
         self.token = token
+        self.current_user_id = current_user_id
         self.offset = 0
         self.requested_offset = 0
         self.has_next = False
@@ -38,6 +47,9 @@ class UsersWidget(QWidget):
 
         self.network = QNetworkAccessManager(self)
         self.network.finished.connect(self.receive_users)
+
+        self.status_network = QNetworkAccessManager(self)
+        self.status_network.finished.connect(self.receive_status)
 
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
@@ -49,6 +61,10 @@ class UsersWidget(QWidget):
         self.table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
         )
+        self.table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.table.itemSelectionChanged.connect(self.update_buttons)
         self.table.horizontalHeader().setStretchLastSection(True)
 
         self.message = QLabel()
@@ -68,10 +84,14 @@ class UsersWidget(QWidget):
             lambda: self.load(self.offset + self.PAGE_SIZE)
         )
 
+        self.status_button = QPushButton("Заблокировать")
+        self.status_button.clicked.connect(self.change_status)
+
         buttons = QHBoxLayout()
         buttons.addWidget(self.refresh_button)
 
         buttons.addWidget(self.create_button)
+        buttons.addWidget(self.status_button)
 
         buttons.addStretch()
         buttons.addWidget(self.previous_button)
@@ -86,12 +106,25 @@ class UsersWidget(QWidget):
         self.load(0)
 
     def update_buttons(self) -> None:
-        """Блокирует повторные запросы во время загрузки"""
+        """Обновляет доступность кнопок и действие для выбранной записи."""
         idle = self.reply is None and not self.stopped
+
         self.create_button.setEnabled(idle)
         self.refresh_button.setEnabled(idle)
         self.previous_button.setEnabled(idle and self.offset > 0)
         self.next_button.setEnabled(idle and self.has_next)
+
+        user = self.selected_user()
+        can_change = (
+                user is not None
+                and user["id"] != self.current_user_id
+        )
+        self.status_button.setEnabled(idle and can_change)
+
+        if user is not None and not user["is_active"]:
+            self.status_button.setText("Разблокировать")
+        else:
+            self.status_button.setText("Заблокировать")
 
     def load(self, offset: int) -> None:
         """Запрашивает страницу пользователей с токеном текущего сеанса"""
@@ -170,6 +203,10 @@ class UsersWidget(QWidget):
                         row, column, QTableWidgetItem(str(value))
                     )
 
+                self.table.item(row, 0).setData(
+                    Qt.ItemDataRole.UserRole, user
+                )
+
             self.table.resizeColumnsToContents()
             page_number = self.offset // self.PAGE_SIZE + 1
             self.message.setText(
@@ -203,6 +240,101 @@ class UsersWidget(QWidget):
 
         if result == QDialog.DialogCode.Accepted:
             self.load(0)
+
+    def selected_user(self) -> dict | None:
+        """Возвращает данные выбранной строки"""
+        row = self.table.currentRow()
+        if row < 0:
+            return None
+
+        item = self.table.item(row, 0)
+        if item is None:
+            return None
+
+        return item.data(Qt.ItemDataRole.UserRole)
+
+    def change_status(self) -> None:
+        """Запрашивает подтверждение и меняет статус пользователя."""
+        if self.reply is not None or self.stopped:
+            return
+
+        user = self.selected_user()
+        if user is None or user["id"] == self.current_user_id:
+            return
+
+        new_status = not user["is_active"]
+        action = "Разблокировать" if new_status else "Заблокировать"
+
+        answer = QMessageBox.question(
+            self,
+            "Изменить статус",
+            f"{action} пользователя {user['username']}?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes or self.stopped:
+            return
+
+        request = QNetworkRequest(
+            QUrl(f"{self.api_url}/users/{user['id']}/status")
+        )
+        request.setTransferTimeout(10_000)
+        request.setHeader(
+            QNetworkRequest.KnownHeaders.ContentTypeHeader,
+            "application/json",
+        )
+        request.setRawHeader(
+            b"Authorization",
+            f"Bearer {self.token}".encode("utf-8"),
+        )
+
+        body = json.dumps({"is_active": new_status}).encode("utf-8")
+        self.message.setText("Изменение статуса…")
+        self.reply = self.status_network.sendCustomRequest(
+            request,
+            QByteArray(b"PATCH"),
+            QByteArray(body),
+        )
+        self.update_buttons()
+
+    def receive_status(self, reply: QNetworkReply) -> None:
+        """Обновляет таблицу после изменения статуса."""
+        self.reply = None
+        reload_page = False
+
+        try:
+            if self.stopped:
+                return
+
+            status_code = reply.attribute(
+                QNetworkRequest.Attribute.HttpStatusCodeAttribute
+            )
+
+            if (
+                status_code == 200
+                and reply.error() == QNetworkReply.NetworkError.NoError
+            ):
+                reload_page = True
+            else:
+                messages = {
+                    401: "Срок входа истёк. Войдите заново.",
+                    403: "Нет прав на изменение статуса пользователя.",
+                    404: "Пользователь не найден. Обновите список.",
+                    409: "Нельзя заблокировать собственную учётную запись.",
+                }
+                self.message.setText(
+                    messages.get(
+                        status_code,
+                        "Не получено подтверждение изменения. "
+                        "Обновите список для проверки статуса.",
+                    )
+                )
+        finally:
+            reply.deleteLater()
+            self.update_buttons()
+
+        if reload_page and not self.stopped:
+            self.load(self.offset)
 
     def stop(self) -> None:
         self.stopped = True

@@ -64,6 +64,7 @@ class MainWindow(QMainWindow):
             self.users_widget = UsersWidget(
                 api_url=self.api_url,
                 token=self.access_token,
+                current_user_id=profile["id"],
                 parent=self,
             )
             layout.addWidget(self.users_widget)
