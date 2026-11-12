@@ -7,15 +7,18 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QPushButton,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from client.audit_widget import AuditWidget
 from client.constants import ROLE_NAMES
 from client.users_widget import UsersWidget
 
+
 class MainWindow(QMainWindow):
-    """Показывает профиль вошедшего пользователя"""
+    """Показывает разделы, доступные текущей роли"""
 
     session_ended = Signal()
 
@@ -26,30 +29,33 @@ class MainWindow(QMainWindow):
         profile: dict,
     ) -> None:
         super().__init__()
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+
         self.api_url = api_url
         self.access_token = access_token
+        self.users_widget: UsersWidget | None = None
+        self.audit_widget: AuditWidget | None = None
 
         self.setWindowTitle("Защищённое хранилище")
-        self.resize(800, 500)
+        self.resize(1000, 600)
 
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
         layout = QVBoxLayout(central_widget)
 
-        heading = QLabel("Личный кабинет")
-        layout.addWidget(heading)
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs)
 
-        profile_layout = QFormLayout()
-        layout.addLayout(profile_layout)
-
+        profile_page = QWidget()
+        profile_layout = QFormLayout(profile_page)
         role_code = profile["role"]
+
         fields = [
             ("Пользователь", profile["full_name"]),
             ("Логин", profile["username"]),
             ("Роль", ROLE_NAMES.get(role_code, role_code)),
             ("Адрес API", api_url),
         ]
-
         for title, value in fields:
             label = QLabel(value)
             label.setTextFormat(Qt.TextFormat.PlainText)
@@ -58,18 +64,24 @@ class MainWindow(QMainWindow):
             )
             profile_layout.addRow(title, label)
 
-        self.users_widget: UsersWidget | None = None
+        self.tabs.addTab(profile_page, "Личный кабинет")
 
         if role_code == "security_admin":
             self.users_widget = UsersWidget(
-                api_url=self.api_url,
-                token=self.access_token,
+                api_url=api_url,
+                token=access_token,
                 current_user_id=profile["id"],
                 parent=self,
             )
-            layout.addWidget(self.users_widget)
+            self.tabs.addTab(self.users_widget, "Пользователи")
 
-        layout.addStretch()
+        if role_code in {"security_admin", "auditor"}:
+            self.audit_widget = AuditWidget(
+                api_url=api_url,
+                token=access_token,
+                parent=self,
+            )
+            self.tabs.addTab(self.audit_widget, "Журнал аудита")
 
         logout_button = QPushButton("Выйти из учётной записи")
         logout_button.clicked.connect(self.close)
@@ -79,6 +91,9 @@ class MainWindow(QMainWindow):
         """Останавливает запросы и возвращает окно входа."""
         if self.users_widget is not None:
             self.users_widget.stop()
+
+        if self.audit_widget is not None:
+            self.audit_widget.stop()
 
         self.access_token = ""
         self.session_ended.emit()
