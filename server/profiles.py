@@ -3,9 +3,10 @@
 import json
 from typing import Annotated
 from uuid import UUID, uuid4
+from datetime import datetime
 
 from cryptography.exceptions import InvalidTag
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -22,6 +23,14 @@ from server.storage_crypto import (
 
 
 router = APIRouter(prefix="/profiles", tags=["Профили"])
+
+class ProfileSummary(BaseModel):
+    """сведения о зашифрованной записи"""
+
+    id: UUID
+    key_version: str
+    created_at: datetime
+    updated_at: datetime
 
 
 class ProfileImportResponse(BaseModel):
@@ -181,3 +190,31 @@ def import_profile(
         profile_id=profile_id,
         created=created,
     )
+
+@router.get(
+    "",
+    response_model=list[ProfileSummary],
+    dependencies=[Depends(require_profile_import)],
+)
+def list_profiles(
+    session: DatabaseSession,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[ProfileSummary]:
+    """Возвращает страницу рестра без содержимого профилей"""
+    statement = (
+        select(
+            SignerProfile.id,
+            SignerProfile.key_version,
+            SignerProfile.created_at,
+            SignerProfile.updated_at,
+        )
+        .order_by(SignerProfile.created_at.desc(), SignerProfile.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+
+    return [
+        ProfileSummary.model_validate(row)
+        for row in session.execute(statement).mappings()
+    ]
