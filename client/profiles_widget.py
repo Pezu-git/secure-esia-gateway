@@ -14,7 +14,10 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
+    QDialog
 )
+
+from client.import_profile_dialog import ImportProfileDialog
 
 
 def format_datetime(value: str) -> str:
@@ -40,6 +43,7 @@ class ProfilesWidget(QWidget):
         self.has_next = False
         self.stopped = False
         self.reply: QNetworkReply | None = None
+        self.import_dialog: ImportProfileDialog | None = None
 
         self.network = QNetworkAccessManager(self)
         self.network.finished.connect(self.receive_profiles)
@@ -62,6 +66,8 @@ class ProfilesWidget(QWidget):
 
         self.message = QLabel()
         self.refresh_button = QPushButton("Обновить")
+        self.import_button = QPushButton("Импорт JSON")
+        self.import_button.clicked.connect(self.open_import_dialog)
         self.previous_button = QPushButton("Назад")
         self.next_button = QPushButton("Далее")
 
@@ -76,6 +82,7 @@ class ProfilesWidget(QWidget):
         buttons = QHBoxLayout()
         buttons.addWidget(self.refresh_button)
         buttons.addStretch()
+        buttons.addWidget(self.import_button)
         buttons.addWidget(self.previous_button)
         buttons.addWidget(self.next_button)
 
@@ -89,6 +96,7 @@ class ProfilesWidget(QWidget):
     def update_buttons(self) -> None:
         """Блокирует навигацию во время запроса."""
         idle = self.reply is None and not self.stopped
+        self.import_button.setEnabled(idle)
         self.refresh_button.setEnabled(idle)
         self.previous_button.setEnabled(idle and self.offset > 0)
         self.next_button.setEnabled(idle and self.has_next)
@@ -177,11 +185,37 @@ class ProfilesWidget(QWidget):
             reply.deleteLater()
             self.update_buttons()
 
+    def open_import_dialog(self) -> None:
+        """Открывает форму импорта профиля."""
+        if self.stopped or self.import_dialog is not None:
+            return
+
+        self.import_dialog = ImportProfileDialog(
+            api_url=self.api_url,
+            token=self.token,
+            parent=self,
+        )
+        self.import_dialog.finished.connect(self.finish_import)
+        self.import_dialog.open()
+
+    def finish_import(self, result: int) -> None:
+        """Обновляет первую страницу после подтверждённого импорта."""
+        self.import_dialog = None
+
+        if self.stopped:
+            return
+
+        if result == QDialog.DialogCode.Accepted:
+            self.load(0)
+
     def stop(self) -> None:
         """Останавливает запрос и очищает реестр при выходе."""
         self.stopped = True
         self.token = ""
         self.table.setRowCount(0)
+
+        if self.import_dialog is not None:
+            self.import_dialog.reject()
 
         if self.reply is not None:
             self.reply.abort()
