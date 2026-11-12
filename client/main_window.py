@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from client.audit_widget import AuditWidget
 from client.constants import ROLE_NAMES
 from client.users_widget import UsersWidget
+from client.profiles_widget import ProfilesWidget
 
 
 class MainWindow(QMainWindow):
@@ -35,6 +36,7 @@ class MainWindow(QMainWindow):
         self.access_token = access_token
         self.users_widget: UsersWidget | None = None
         self.audit_widget: AuditWidget | None = None
+        self.profiles_widget: ProfilesWidget | None = None
 
         self.setWindowTitle("Защищённое хранилище")
         self.resize(1000, 600)
@@ -75,6 +77,14 @@ class MainWindow(QMainWindow):
             )
             self.tabs.addTab(self.users_widget, "Пользователи")
 
+        if role_code in {"security_admin", "operator"}:
+            self.profiles_widget = ProfilesWidget(
+                api_url=api_url,
+                token=access_token,
+                parent=self,
+            )
+            self.tabs.addTab(self.profiles_widget, "Профили")
+
         if role_code in {"security_admin", "auditor"}:
             self.audit_widget = AuditWidget(
                 api_url=api_url,
@@ -82,6 +92,7 @@ class MainWindow(QMainWindow):
                 parent=self,
             )
             self.tabs.addTab(self.audit_widget, "Журнал аудита")
+
 
         logout_button = QPushButton("Выйти из учётной записи")
         logout_button.clicked.connect(self.close)
@@ -94,6 +105,9 @@ class MainWindow(QMainWindow):
 
         if self.audit_widget is not None:
             self.audit_widget.stop()
+
+        if self.profiles_widget is not None:
+            self.profiles_widget.stop()
 
         self.access_token = ""
         self.session_ended.emit()
