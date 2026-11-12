@@ -1,13 +1,15 @@
 """Просмотр пользователей администратором ИБ"""
 
-from typing import Annotated
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from typing import Annotated, Literal
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from server.auth import DatabaseSession
-from server.models import User
+from server.models import Role, User
 from server.permissions import require_security_admin
+from server.security import password_hasher
 
 router = APIRouter(
     prefix="/users",
@@ -25,6 +27,21 @@ class UserResponse(BaseModel):
     role: str
     is_active: bool
 
+class UserCreate(BaseModel):
+    """Данные для создания учётной записи"""
+
+    username: str = Field(
+        min_length=3,
+        max_length=100,
+        pattern=r"^[A-Za-z0-9_.-]+$",
+    )
+    full_name: str = Field(
+        min_length=1,
+        max_length=200,
+        pattern=r"\S",
+    )
+    password: SecretStr
+    role: Literal["security_admin", "operator", "auditor"]
 
 @router.get("", response_model=list[UserResponse])
 def list_users(
@@ -52,3 +69,73 @@ def list_users(
         )
         for user in users
     ]
+
+@router.post(
+    "",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_user(
+    data: UserCreate,
+    session: DatabaseSession,
+) -> UserResponse:
+    """Создаёт пользователя с выбранной ролью"""
+    password = data.password.get_secret_value()
+
+    if not 12 <= len(password) <= 1024:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Пароль должен содержать от 12 до 1024 символов.",
+        )
+
+    role = session.scalar(
+        select(Role).where(Role.code == data.role)
+    )
+    if role is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Выбранная роль отсутствует в базе данных.",
+        )
+
+    existing_user = session.scalar(
+        select(User.id).where(User.username == data.username)
+    )
+    if existing_user is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Пользователь с таким логином уже существует.",
+        )
+
+    user = User(
+        username=data.username,
+        full_name=data.full_name.strip(),
+        password_hash=password_hasher.hash(password),
+        role_id=role.id,
+    )
+    session.add(user)
+
+    try:
+        session.commit()
+    except IntegrityError as error:
+        session.rollback()
+
+        # Уникальное ограничение защищает и от одновременного
+        # создания одинаковых логинов двумя запросами.
+        if getattr(error.orig, "sqlstate", None) == "23505":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Не удалось создать пользователя: данные уже существуют.",
+            ) from None
+
+        raise
+
+    session.refresh(user)
+
+    return UserResponse(
+        id=user.id,
+        username=user.username,
+        full_name=user.full_name,
+        role=role.code,
+        is_active=user.is_active,
+    )
+
