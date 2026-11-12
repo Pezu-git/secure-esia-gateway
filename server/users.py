@@ -1,8 +1,8 @@
 """Просмотр пользователей администратором ИБ"""
 
 from typing import Annotated, Literal
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field, SecretStr
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Path
+from pydantic import BaseModel, Field, SecretStr, StrictBool
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
@@ -42,6 +42,11 @@ class UserCreate(BaseModel):
     )
     password: SecretStr
     role: Literal["security_admin", "operator", "auditor"]
+
+class UserStatusUpdate(BaseModel):
+    """Новое состояние учётной записи."""
+
+    is_active: StrictBool
 
 @router.get("", response_model=list[UserResponse])
 def list_users(
@@ -139,3 +144,57 @@ def create_user(
         is_active=user.is_active,
     )
 
+@router.patch("/{user_id}/status", response_model=UserResponse)
+def update_user_status(
+    user_id: Annotated[int, Path(gt=0)],
+    data: UserStatusUpdate,
+    session: DatabaseSession,
+    actor: Annotated[User, Depends(require_security_admin)],
+) -> UserResponse:
+    """Блокирует или разблокирует учётную запись."""
+    # Сериализуем операции блокировки, чтобы два администратора
+    # не могли одновременно заблокировать друг друга.
+    admin_role = session.scalar(
+        select(Role)
+        .where(Role.code == "security_admin")
+        .with_for_update()
+    )
+    if admin_role is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Роль администратора ИБ не настроена.",
+        )
+
+    # Проверка прав. Могли измениться.
+    session.refresh(actor)
+    if not actor.is_active or actor.role_id != admin_role.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Недостаточно прав для изменения статуса.",
+        )
+
+    user = session.get(User, user_id)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Пользователь не найден.",
+        )
+
+    # Себя бы не заблочить
+    if user.id == actor.id and not data.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Нельзя заблокировать собственную учётную запись.",
+        )
+
+    user.is_active = data.is_active
+    session.commit()
+    session.refresh(user)
+
+    return UserResponse(
+        id=user.id,
+        username=user.username,
+        full_name=user.full_name,
+        role=user.role.code,
+        is_active=user.is_active,
+    )
