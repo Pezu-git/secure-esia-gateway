@@ -1,4 +1,4 @@
-<<<<<<< HEAD
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -233,4 +233,4 @@ __pycache__/
 runtime/
 dist/
 build/
->>>>>>> 02df7e2 (API и метод проверк состояния)
+
