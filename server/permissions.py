@@ -30,3 +30,16 @@ def require_audit_access(
         )
 
     return user
+
+
+def require_profile_import(
+    user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    """Разрешает загрузку профилей администратору ИБ и оператору."""
+    if user.role.code not in {"security_admin", "operator"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Нет прав на загрузку профилей.",
+        )
+
+    return user

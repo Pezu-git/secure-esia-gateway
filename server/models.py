@@ -103,3 +103,27 @@ class SignerProfile(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+
+class ProfileEvent(Base):
+    """Событие загрузки или обновления профиля"""
+
+    __tablename__ = "profile_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    actor_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    profile_id: Mapped[UUID] = mapped_column(
+        ForeignKey("signer_profiles.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    action: Mapped[str] = mapped_column(String(50))
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        index=True,
+    )

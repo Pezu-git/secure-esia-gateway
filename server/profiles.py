@@ -1,0 +1,183 @@
+"""Загрузка полных профилей в хранилище"""
+
+import json
+from typing import Annotated
+from uuid import UUID, uuid4
+
+from cryptography.exceptions import InvalidTag
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+
+from server.auth import DatabaseSession
+from server.models import ProfileEvent, SignerProfile, User
+from server.permissions import require_profile_import
+from server.profile_index import make_oid_index
+from server.storage_crypto import (
+    KEY_VERSION,
+    decrypt_profile,
+    encrypt_profile,
+)
+
+
+router = APIRouter(prefix="/profiles", tags=["Профили"])
+
+
+class ProfileImportResponse(BaseModel):
+    """Результат загрузки без содержимого профиля и токенов"""
+
+    profile_id: UUID
+    created: bool
+
+
+def validate_profile(data: dict) -> tuple[int, int]:
+    """Проверяет структуру, сохраняя дополнительные поля исходного JSON."""
+    token_data = data.get("token_data")
+    person_info = data.get("personInfo")
+    documents = data.get("documentInfo")
+
+    if (
+        not isinstance(token_data, dict)
+        or not isinstance(person_info, dict)
+        or not isinstance(documents, list)
+        or any(not isinstance(document, dict) for document in documents)
+    ):
+        raise ValueError(
+            "Ожидаются объекты token_data, personInfo и массив documentInfo."
+        )
+
+    oid = token_data.get("oid")
+    if type(oid) is not int or oid <= 0:
+        raise ValueError("token_data.oid должен быть положительным целым числом.")
+
+    for field in ("token", "refresh_token"):
+        value = token_data.get(field)
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"token_data.{field} должен быть непустой строкой.")
+
+    timestamp = token_data.get("timestamp")
+    if not isinstance(timestamp, dict):
+        raise ValueError("Отсутствует объект token_data.timestamp.")
+
+    issued_at = timestamp.get("iat")
+    expires_at = timestamp.get("exp")
+    if (
+        type(issued_at) is not int
+        or type(expires_at) is not int
+        or issued_at <= 0
+        or expires_at <= issued_at
+    ):
+        raise ValueError("Ожидаются целые iat и exp, причём exp должен быть больше iat.")
+
+    # Отклоняем нестандартные JSON-значения NaN и Infinity.
+    json.dumps(data, allow_nan=False)
+
+    return oid, issued_at
+
+
+@router.post("/import", response_model=ProfileImportResponse)
+def import_profile(
+    data: dict,
+    session: DatabaseSession,
+    actor: Annotated[User, Depends(require_profile_import)],
+) -> ProfileImportResponse:
+    """Создаёт или обновляет профиль с сохранением внутреннего UUID."""
+    try:
+        oid, issued_at = validate_profile(data)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from None
+
+    candidate_id = uuid4()
+
+    try:
+        oid_index = make_oid_index(oid)
+        nonce, ciphertext = encrypt_profile(candidate_id, data)
+    except (OSError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Не удалось использовать ключи хранилища.",
+        ) from None
+
+    # Уникальный индекс защищает от дублирования при одновременной загрузке.
+    statement = (
+        insert(SignerProfile)
+        .values(
+            id=candidate_id,
+            oid_index=oid_index,
+            key_version=KEY_VERSION,
+            nonce=nonce,
+            ciphertext=ciphertext,
+        )
+        .on_conflict_do_nothing(index_elements=["oid_index"])
+        .returning(SignerProfile.id)
+    )
+    inserted_id = session.scalar(statement)
+    created = inserted_id is not None
+
+    if created:
+        profile_id = inserted_id
+    else:
+        # Обновления одной записи выполняются последовательно.
+        profile = session.scalar(
+            select(SignerProfile)
+            .where(SignerProfile.oid_index == oid_index)
+            .with_for_update()
+        )
+        if profile is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Запись изменилась. Повторите загрузку.",
+            )
+
+        if profile.key_version != KEY_VERSION:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Версия ключа записи пока не поддерживается.",
+            )
+
+        try:
+            previous = decrypt_profile(
+                profile.id,
+                profile.nonce,
+                profile.ciphertext,
+            )
+            previous_iat = previous["token_data"]["timestamp"]["iat"]
+
+            if type(previous_iat) is not int:
+                raise ValueError("Некорректное время предыдущей записи.")
+
+            if issued_at < previous_iat:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Загрузка отклонена: в хранилище уже более новый профиль.",
+                )
+
+            nonce, ciphertext = encrypt_profile(profile.id, data)
+        except (OSError, ValueError, InvalidTag, KeyError, TypeError):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Не удалось обработать зашифрованную запись.",
+            ) from None
+
+        profile.nonce = nonce
+        profile.ciphertext = ciphertext
+        profile.key_version = KEY_VERSION
+        profile_id = profile.id
+
+    session.add(
+        ProfileEvent(
+            actor_id=actor.id,
+            profile_id=profile_id,
+            action="profile.created" if created else "profile.updated",
+        )
+    )
+    session.commit()
+
+    return ProfileImportResponse(
+        profile_id=profile_id,
+        created=created,
+    )
