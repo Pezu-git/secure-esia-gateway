@@ -7,9 +7,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from server.auth import DatabaseSession
-from server.models import Role, User
+from server.models import Role, User, AuditEvent
 from server.permissions import require_security_admin
 from server.security import password_hasher
+
 
 router = APIRouter(
     prefix="/users",
@@ -83,6 +84,7 @@ def list_users(
 def create_user(
     data: UserCreate,
     session: DatabaseSession,
+    actor: Annotated[User, Depends(require_security_admin)]
 ) -> UserResponse:
     """Создаёт пользователя с выбранной ролью"""
     password = data.password.get_secret_value()
@@ -120,12 +122,20 @@ def create_user(
     session.add(user)
 
     try:
+        # Полчуить ID пользователя до завершения транзакции
+        session.flush()
+
+        session.add(
+            AuditEvent(
+                actor_id=actor.id,
+                target_user_id=user.id,
+                action="user.created",
+            )
+        )
         session.commit()
     except IntegrityError as error:
         session.rollback()
 
-        # Уникальное ограничение защищает и от одновременного
-        # создания одинаковых логинов двумя запросами.
         if getattr(error.orig, "sqlstate", None) == "23505":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -187,7 +197,18 @@ def update_user_status(
             detail="Нельзя заблокировать собственную учётную запись.",
         )
 
-    user.is_active = data.is_active
+    if user.is_active != data.is_active:
+        action = "user.unblocked" if data.is_active else "user.blocked"
+
+        session.add(
+            AuditEvent(
+                actor_id=actor.id,
+                target_user_id=user.id,
+                action=action,
+            )
+        )
+        user.is_active = data.is_active
+
     session.commit()
     session.refresh(user)
 

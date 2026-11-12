@@ -18,3 +18,15 @@ def require_security_admin(
         )
 
     return user
+
+def require_audit_access(
+    user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    """Разрешает просмотр журнала адм-ру ИБ и аудитору."""
+    if user.role.code not in {"security_admin", "auditor"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Нет прав на просмотр журнала аудита.",
+        )
+
+    return user
