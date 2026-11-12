@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
 )
 
 from client.constants import ROLE_NAMES
+from PySide6.QtWidgets import QDialog
+from client.create_user_dialog import CreateUserDialog
 
 
 class UsersWidget(QWidget):
@@ -32,6 +34,7 @@ class UsersWidget(QWidget):
         self.has_next = False
         self.stopped = False
         self.reply: QNetworkReply | None = None
+        self.create_dialog: CreateUserDialog | None = None
 
         self.network = QNetworkAccessManager(self)
         self.network.finished.connect(self.receive_users)
@@ -50,6 +53,10 @@ class UsersWidget(QWidget):
 
         self.message = QLabel()
         self.refresh_button = QPushButton("Обновить")
+
+        self.create_button = QPushButton("Создать пользователя")
+        self.create_button.clicked.connect(self.open_create_dialog)
+
         self.previous_button = QPushButton("Назад")
         self.next_button = QPushButton("Далее")
 
@@ -63,6 +70,9 @@ class UsersWidget(QWidget):
 
         buttons = QHBoxLayout()
         buttons.addWidget(self.refresh_button)
+
+        buttons.addWidget(self.create_button)
+
         buttons.addStretch()
         buttons.addWidget(self.previous_button)
         buttons.addWidget(self.next_button)
@@ -78,6 +88,7 @@ class UsersWidget(QWidget):
     def update_buttons(self) -> None:
         """Блокирует повторные запросы во время загрузки"""
         idle = self.reply is None and not self.stopped
+        self.create_button.setEnabled(idle)
         self.refresh_button.setEnabled(idle)
         self.previous_button.setEnabled(idle and self.offset > 0)
         self.next_button.setEnabled(idle and self.has_next)
@@ -104,7 +115,7 @@ class UsersWidget(QWidget):
         self.update_buttons()
 
     def receive_users(self, reply: QNetworkReply) -> None:
-        """Обрабатывает ответ сервера и заполняет таблицу."""
+        """Обрабатывает ответ сервера и заполняет таблицу"""
         self.reply = None
 
         try:
@@ -170,10 +181,36 @@ class UsersWidget(QWidget):
             reply.deleteLater()
             self.update_buttons()
 
+    def open_create_dialog(self) -> None:
+        """Открывает форму создания пользователя"""
+        if self.stopped or self.create_dialog is not None:
+            return
+
+        self.create_dialog = CreateUserDialog(
+            api_url=self.api_url,
+            token=self.token,
+            parent=self,
+        )
+        self.create_dialog.finished.connect(self.finish_creation)
+        self.create_dialog.open()
+
+    def finish_creation(self, result: int) -> None:
+        """Обновляет первую страницу после успешного создания."""
+        self.create_dialog = None
+
+        if self.stopped:
+            return
+
+        if result == QDialog.DialogCode.Accepted:
+            self.load(0)
+
     def stop(self) -> None:
-        """Останавливает загрузку при выходе из учётной записи."""
         self.stopped = True
         self.token = ""
         self.table.setRowCount(0)
+
+        if self.create_dialog is not None:
+            self.create_dialog.reject()
+
         if self.reply is not None:
             self.reply.abort()
