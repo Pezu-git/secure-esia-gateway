@@ -1,8 +1,9 @@
 """Модели БД"""
 
 from datetime import datetime
+from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, func, true
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, func, true, LargeBinary, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from server.database import Base
@@ -69,4 +70,36 @@ class AuditEvent(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         index=True,
+    )
+
+
+class SignerProfile(Base):
+    """Зашифрованный профиль подписанта из тестовой ЕСИА"""
+
+    __tablename__ = "signer_profiles"
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+    )
+
+    # Позволяет найти запись, сохраняя исходный OID внутри шифротекста.
+    oid_index: Mapped[bytes] = mapped_column(
+        LargeBinary,
+        unique=True,
+    )
+
+    key_version: Mapped[str] = mapped_column(String(50))
+    nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
     )
