@@ -161,3 +161,36 @@ class ServiceClient(Base):
         DateTime(timezone=True),
         server_default=func.now(),
     )
+
+class ProfileGrant(Base):
+    """Разрешение сервисному клиенту обращаться к конкретному профилю"""
+
+    __tablename__ = "profile_grants"
+
+    client_id: Mapped[UUID] = mapped_column(
+        ForeignKey("service_clients.id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    profile_id: Mapped[UUID] = mapped_column(
+        ForeignKey("signer_profiles.id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=true(),
+    )
+    granted_by_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"),
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
