@@ -5,9 +5,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
+from uuid import UUID
+
+from server.models import AuditEvent
+from server.models import ProfileEvent
 
 from server.auth import DatabaseSession
-from server.models import AuditEvent
 from server.permissions import require_audit_access
 
 
@@ -29,6 +32,17 @@ class AuditEventResponse(BaseModel):
     action: str
     created_at: datetime
 
+class ProfileEventResponse(BaseModel):
+    """Событие работы с профилем подписанта."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    actor_id: int
+    profile_id: UUID
+    action: str
+    created_at: datetime
+
 
 @router.get("", response_model=list[AuditEventResponse])
 def list_audit_events(
@@ -40,6 +54,24 @@ def list_audit_events(
     statement = (
         select(AuditEvent)
         .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return list(session.scalars(statement).all())
+
+@router.get(
+    "/profiles",
+    response_model=list[ProfileEventResponse],
+)
+def list_profile_events(
+    session: DatabaseSession,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[ProfileEvent]:
+    """Возвращает страницу событий загрузки и просмотра профилей."""
+    statement = (
+        select(ProfileEvent)
+        .order_by(ProfileEvent.created_at.desc(), ProfileEvent.id.desc())
         .offset(offset)
         .limit(limit)
     )
