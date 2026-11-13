@@ -14,7 +14,10 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
+    QDialog
 )
+
+from client.create_service_client_dialog import CreateServiceClientDialog
 
 
 SECTION_NAMES = {
@@ -37,6 +40,7 @@ class ServiceClientsWidget(QWidget):
         self.has_next = False
         self.stopped = False
         self.reply: QNetworkReply | None = None
+        self.create_dialog: CreateServiceClientDialog | None = None
 
         self.network = QNetworkAccessManager(self)
         self.network.finished.connect(self.receive_clients)
@@ -58,10 +62,13 @@ class ServiceClientsWidget(QWidget):
         self.table.horizontalHeader().setStretchLastSection(True)
 
         self.message = QLabel()
+        self.create_button = QPushButton("Создать клиента")
+
         self.refresh_button = QPushButton("Обновить")
         self.previous_button = QPushButton("Назад")
         self.next_button = QPushButton("Далее")
 
+        self.create_button.clicked.connect(self.open_create_dialog)
         self.refresh_button.clicked.connect(lambda: self.load(0))
         self.previous_button.clicked.connect(
             lambda: self.load(max(0, self.offset - self.PAGE_SIZE))
@@ -72,6 +79,7 @@ class ServiceClientsWidget(QWidget):
 
         buttons = QHBoxLayout()
         buttons.addWidget(self.refresh_button)
+        buttons.addWidget(self.create_button)
         buttons.addStretch()
         buttons.addWidget(self.previous_button)
         buttons.addWidget(self.next_button)
@@ -86,6 +94,7 @@ class ServiceClientsWidget(QWidget):
     def update_buttons(self) -> None:
         """Блокирует повторные запросы во время загрузки"""
         idle = self.reply is None and not self.stopped
+        self.create_button.setEnabled(idle)
         self.refresh_button.setEnabled(idle)
         self.previous_button.setEnabled(idle and self.offset > 0)
         self.next_button.setEnabled(idle and self.has_next)
@@ -202,11 +211,41 @@ class ServiceClientsWidget(QWidget):
             reply.deleteLater()
             self.update_buttons()
 
+    def open_create_dialog(self) -> None:
+        """Открывает регистрацию сервисного клиента"""
+        if (
+            self.stopped
+            or self.reply is not None
+            or self.create_dialog is not None
+        ):
+            return
+
+        self.create_dialog = CreateServiceClientDialog(
+            api_url=self.api_url,
+            token=self.token,
+            parent=self,
+        )
+        self.create_dialog.finished.connect(self.finish_creation)
+        self.create_dialog.open()
+
+    def finish_creation(self, result: int) -> None:
+        """Обновляет реестр после создания клиента"""
+        self.create_dialog = None
+
+        if self.stopped:
+            return
+
+        if result == QDialog.DialogCode.Accepted:
+            self.load(0)
+
     def stop(self) -> None:
         """Отменяет запрос и очищает данные при выходе"""
         self.stopped = True
         self.token = ""
         self.table.setRowCount(0)
+
+        if self.create_dialog is not None:
+            self.create_dialog.reject()
 
         if self.reply is not None:
             self.reply.abort()
