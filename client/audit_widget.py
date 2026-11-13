@@ -14,12 +14,17 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
+    QComboBox
 )
 
 ACTION_NAMES = {
     "user.created": "Создание пользователя",
     "user.blocked": "Блокировка пользователя",
     "user.unblocked": "Разблокировка пользователя",
+
+    "profile.created": "Загрузка нового профиля",
+    "profile.updated": "Обновление профиля",
+    "profile.viewed": "Просмотр содержимого профиля",
 }
 
 
@@ -41,9 +46,13 @@ class AuditWidget(QWidget):
         self.network = QNetworkAccessManager(self)
         self.network.finished.connect(self.receive_events)
 
+        self.journal_kind = QComboBox()
+        self.journal_kind.addItem("Действия с пользователями", "users")
+        self.journal_kind.addItem("Операции с профилями", "profiles")
+
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
-            ["ID", "Время (UTC)", "Действие", "ID инициатора", "ID пользователя"]
+            ["ID", "Время (UTC)", "Действие", "ID инициатора", "Объект"]
         )
         self.table.setEditTriggers(
             QAbstractItemView.EditTrigger.NoEditTriggers
@@ -57,7 +66,9 @@ class AuditWidget(QWidget):
         self.refresh_button = QPushButton("Обновить")
         self.previous_button = QPushButton("Назад")
         self.next_button = QPushButton("Далее")
-
+        self.journal_kind.currentIndexChanged.connect(
+            lambda: self.load(0)
+        )
         # Обновление начинает просмотр с последних событий.
         self.refresh_button.clicked.connect(lambda: self.load(0))
         self.previous_button.clicked.connect(
@@ -74,6 +85,7 @@ class AuditWidget(QWidget):
         buttons.addWidget(self.next_button)
 
         layout = QVBoxLayout(self)
+        layout.addWidget(self.journal_kind)
         layout.addWidget(self.table)
         layout.addWidget(self.message)
         layout.addLayout(buttons)
@@ -83,6 +95,7 @@ class AuditWidget(QWidget):
     def update_buttons(self) -> None:
         """Обновляет доступность кнопок загрузки."""
         idle = self.reply is None and not self.stopped
+        self.journal_kind.setEnabled(idle)
         self.refresh_button.setEnabled(idle)
         self.previous_button.setEnabled(idle and self.offset > 0)
         self.next_button.setEnabled(idle and self.has_next)
@@ -93,9 +106,14 @@ class AuditWidget(QWidget):
             return
 
         self.requested_offset = offset
+
+        path = "/audit"
+        if self.journal_kind.currentData() == "profiles":
+            path = "/audit/profiles"
+
         request = QNetworkRequest(
             QUrl(
-                f"{self.api_url}/audit"
+                f"{self.api_url}{path}"
                 f"?offset={offset}&limit={self.PAGE_SIZE + 1}"
             )
         )
@@ -105,6 +123,7 @@ class AuditWidget(QWidget):
             f"Bearer {self.token}".encode("utf-8"),
         )
 
+        self.table.setRowCount(0)
         self.message.setText("Загрузка журнала…")
         self.reply = self.network.get(request)
         self.update_buttons()
@@ -139,6 +158,18 @@ class AuditWidget(QWidget):
                 raise ValueError("Ожидался список событий.")
 
             # Подготавливаем все строки до изменения таблицы.
+
+            target_field = "target_user_id"
+            target_title = "ID пользователя"
+
+            if self.journal_kind.currentData() == "profiles":
+                target_field = "profile_id"
+                target_title = "UUID профиля"
+
+            self.table.setHorizontalHeaderLabels(
+                ["ID", "Время (UTC)", "Действие", "ID инициатора", target_title]
+            )
+
             rows = []
             for event in events[:self.PAGE_SIZE]:
                 created_at = datetime.fromisoformat(
@@ -155,7 +186,7 @@ class AuditWidget(QWidget):
                         ),
                         ACTION_NAMES.get(event["action"], event["action"]),
                         event["actor_id"],
-                        event["target_user_id"],
+                        event[target_field],
                     ]
                 )
 
