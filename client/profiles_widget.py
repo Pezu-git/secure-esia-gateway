@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from client.import_profile_dialog import ImportProfileDialog
+from client.profile_details_dialog import ProfileDetailsDialog
 
 
 def format_datetime(value: str) -> str:
@@ -44,6 +45,7 @@ class ProfilesWidget(QWidget):
         self.stopped = False
         self.reply: QNetworkReply | None = None
         self.import_dialog: ImportProfileDialog | None = None
+        self.details_dialog: ProfileDetailsDialog | None = None
 
         self.network = QNetworkAccessManager(self)
         self.network.finished.connect(self.receive_profiles)
@@ -79,10 +81,16 @@ class ProfilesWidget(QWidget):
             lambda: self.load(self.offset + self.PAGE_SIZE)
         )
 
+        self.open_button = QPushButton("Открыть профиль")
+        self.open_button.clicked.connect(self.open_profile)
+        self.table.itemSelectionChanged.connect(self.update_buttons)
+        self.table.currentCellChanged.connect(self.update_buttons)
+
         buttons = QHBoxLayout()
         buttons.addWidget(self.refresh_button)
         buttons.addStretch()
         buttons.addWidget(self.import_button)
+        buttons.addWidget(self.open_button)
         buttons.addWidget(self.previous_button)
         buttons.addWidget(self.next_button)
 
@@ -94,12 +102,15 @@ class ProfilesWidget(QWidget):
         self.load(0)
 
     def update_buttons(self) -> None:
-        """Блокирует навигацию во время запроса."""
+        """Обновляет доступность действий и навигации"""
         idle = self.reply is None and not self.stopped
-        self.import_button.setEnabled(idle)
         self.refresh_button.setEnabled(idle)
+        self.import_button.setEnabled(idle)
         self.previous_button.setEnabled(idle and self.offset > 0)
         self.next_button.setEnabled(idle and self.has_next)
+        self.open_button.setEnabled(
+            idle and self.selected_profile_id() is not None
+        )
 
     def load(self, offset: int) -> None:
         """Загружает страницу реестра."""
@@ -208,14 +219,55 @@ class ProfilesWidget(QWidget):
         if result == QDialog.DialogCode.Accepted:
             self.load(0)
 
+    def selected_profile_id(self) -> str | None:
+        """Возвращает UUID профиля из выбранной строки"""
+        if not self.table.selectionModel().hasSelection():
+            return None
+
+        row = self.table.currentRow()
+        if row < 0:
+            return None
+
+        item = self.table.item(row, 0)
+        return item.text() if item is not None else None
+
+    def open_profile(self) -> None:
+        """Открывает содержимое выбранного профиля."""
+        if (
+            self.stopped
+            or self.reply is not None
+            or self.details_dialog is not None
+        ):
+            return
+
+        profile_id = self.selected_profile_id()
+        if profile_id is None:
+            return
+
+        self.details_dialog = ProfileDetailsDialog(
+            api_url=self.api_url,
+            token=self.token,
+            profile_id=profile_id,
+            parent=self,
+        )
+        self.details_dialog.finished.connect(self.finish_profile_view)
+        self.details_dialog.open()
+
+    def finish_profile_view(self, result: int) -> None:
+        """Освобождает ссылку на закрытое окно просмотра."""
+        self.details_dialog = None
+
     def stop(self) -> None:
-        """Останавливает запрос и очищает реестр при выходе."""
+        """Закрывает диалоги и отменяет загрузку при выходе."""
         self.stopped = True
         self.token = ""
         self.table.setRowCount(0)
 
         if self.import_dialog is not None:
             self.import_dialog.reject()
+
+        if self.details_dialog is not None:
+            self.details_dialog.reject()
 
         if self.reply is not None:
             self.reply.abort()
