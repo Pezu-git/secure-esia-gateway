@@ -39,6 +39,13 @@ class ProfileImportResponse(BaseModel):
     profile_id: UUID
     created: bool
 
+class ProfileDetailsResponse(BaseModel):
+    """Данные профиля для просмотра без токенов ЕСИА."""
+
+    profile_id: UUID
+    personInfo: dict
+    documentInfo: list[dict]
+
 
 def validate_profile(data: dict) -> tuple[int, int]:
     """Проверяет структуру, сохраняя дополнительные поля исходного JSON."""
@@ -218,3 +225,55 @@ def list_profiles(
         ProfileSummary.model_validate(row)
         for row in session.execute(statement).mappings()
     ]
+
+@router.get(
+    "/{profile_id}/details",
+    response_model=ProfileDetailsResponse,
+)
+def get_profile_details(
+    profile_id: UUID,
+    session: DatabaseSession,
+    actor: Annotated[User, Depends(require_profile_import)],
+) -> ProfileDetailsResponse:
+    """Расшифровывает профиль и фиксирует успешный просмотр."""
+    profile = session.get(SignerProfile, profile_id)
+    if profile is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Профиль не найден.",
+        )
+
+    if profile.key_version != KEY_VERSION:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Версия ключа записи пока не поддерживается.",
+        )
+
+    try:
+        data = decrypt_profile(
+            profile.id,
+            profile.nonce,
+            profile.ciphertext,
+        )
+
+        response = ProfileDetailsResponse(
+            profile_id=profile.id,
+            personInfo=data["personInfo"],
+            documentInfo=data["documentInfo"],
+        )
+    except (OSError, ValueError, InvalidTag, KeyError, TypeError):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Не удалось прочитать зашифрованный профиль.",
+        ) from None
+
+    session.add(
+        ProfileEvent(
+            actor_id=actor.id,
+            profile_id=profile.id,
+            action="profile.viewed",
+        )
+    )
+    session.commit()
+
+    return response
