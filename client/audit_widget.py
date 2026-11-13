@@ -2,8 +2,14 @@
 
 import json
 from datetime import datetime, timezone
+from io import BytesIO
+from pathlib import Path
 
-from PySide6.QtCore import QUrl
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font
+from openpyxl.utils.exceptions import IllegalCharacterError
+
+from PySide6.QtCore import QUrl, QIODevice, QSaveFile
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -14,7 +20,9 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
-    QComboBox
+    QComboBox,
+    QFileDialog,
+    QMessageBox
 )
 
 ACTION_NAMES = {
@@ -62,8 +70,10 @@ class AuditWidget(QWidget):
         )
         self.table.horizontalHeader().setStretchLastSection(True)
 
+
         self.message = QLabel()
         self.refresh_button = QPushButton("Обновить")
+        self.export_button = QPushButton("Экспорт страницы в Excel")
         self.previous_button = QPushButton("Назад")
         self.next_button = QPushButton("Далее")
         self.journal_kind.currentIndexChanged.connect(
@@ -71,6 +81,7 @@ class AuditWidget(QWidget):
         )
         # Обновление начинает просмотр с последних событий.
         self.refresh_button.clicked.connect(lambda: self.load(0))
+        self.export_button.clicked.connect(self.export_page)
         self.previous_button.clicked.connect(
             lambda: self.load(max(0, self.offset - self.PAGE_SIZE))
         )
@@ -80,6 +91,7 @@ class AuditWidget(QWidget):
 
         buttons = QHBoxLayout()
         buttons.addWidget(self.refresh_button)
+        buttons.addWidget(self.export_button)
         buttons.addStretch()
         buttons.addWidget(self.previous_button)
         buttons.addWidget(self.next_button)
@@ -95,6 +107,9 @@ class AuditWidget(QWidget):
     def update_buttons(self) -> None:
         """Обновляет доступность кнопок загрузки."""
         idle = self.reply is None and not self.stopped
+        self.export_button.setEnabled(
+            idle and self.table.rowCount() > 0
+        )
         self.journal_kind.setEnabled(idle)
         self.refresh_button.setEnabled(idle)
         self.previous_button.setEnabled(idle and self.offset > 0)
@@ -212,6 +227,129 @@ class AuditWidget(QWidget):
         finally:
             reply.deleteLater()
             self.update_buttons()
+
+    def export_page(self) -> None:
+        """Сохраняет показанную страницу журнала в Excel"""
+        if self.reply is not None or self.stopped:
+            return
+
+        if self.table.rowCount() == 0:
+            return
+
+        page_number = self.offset // self.PAGE_SIZE + 1
+        journal_code = self.journal_kind.currentData()
+        suggested_name = f"audit_{journal_code}_page_{page_number}.xlsx"
+
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            "Сохранить страницу журнала",
+            suggested_name,
+            "Книга Excel (*.xlsx)",
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not filename:
+            return
+
+        path = Path(filename)
+        if path.suffix.lower() != ".xlsx":
+            path = Path(str(path) + ".xlsx")
+
+        if path.exists():
+            answer = QMessageBox.question(
+                self,
+                "Заменить файл",
+                f"Файл {path.name} уже существует. Заменить его?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+        if self.stopped:
+            return
+
+        try:
+            workbook = Workbook()
+            events_sheet = workbook.active
+            events_sheet.title = "События"
+
+            # Все значения таблицы сохраняем как текст,
+            # включая строки, начинающиеся со знака равенства
+            for column in range(self.table.columnCount()):
+                header = self.table.horizontalHeaderItem(column)
+                cell = events_sheet.cell(
+                    row=1,
+                    column=column + 1,
+                    value=header.text() if header is not None else "",
+                )
+                cell.data_type = "s"
+                cell.font = Font(bold=True)
+
+            for row in range(self.table.rowCount()):
+                for column in range(self.table.columnCount()):
+                    item = self.table.item(row, column)
+                    cell = events_sheet.cell(
+                        row=row + 2,
+                        column=column + 1,
+                        value=item.text() if item is not None else "",
+                    )
+                    cell.data_type = "s"
+
+            events_sheet.freeze_panes = "A2"
+            events_sheet.auto_filter.ref = events_sheet.dimensions
+
+            widths = {"A": 12, "B": 24, "C": 42, "D": 20, "E": 42}
+            for column, width in widths.items():
+                events_sheet.column_dimensions[column].width = width
+
+            info_sheet = workbook.create_sheet("Параметры отчёта")
+            info_sheet.append(["Параметр", "Значение"])
+            info_sheet.append(["Журнал", self.journal_kind.currentText()])
+            info_sheet.append(["Номер страницы", page_number])
+            info_sheet.append(["Количество событий", self.table.rowCount()])
+            info_sheet.append([
+                "Сформирован, UTC",
+                datetime.now(timezone.utc).strftime("%d.%m.%Y %H:%M:%S"),
+            ])
+            info_sheet.append(["Часовой пояс событий", "UTC"])
+            info_sheet.append([
+                "Область выгрузки",
+                "Только текущая страница журнала, показанная в приложении.",
+            ])
+            info_sheet.column_dimensions["A"].width = 26
+            info_sheet.column_dimensions["B"].width = 70
+            info_sheet["A1"].font = Font(bold=True)
+            info_sheet["B1"].font = Font(bold=True)
+            info_sheet["B7"].alignment = Alignment(wrap_text=True)
+            info_sheet.row_dimensions[7].height = 32
+
+            with BytesIO() as buffer:
+                workbook.save(buffer)
+                content = buffer.getvalue()
+            workbook.close()
+
+            # Записываем через временный файл с последующим commit.
+            output = QSaveFile(str(path))
+            if not output.open(QIODevice.OpenModeFlag.WriteOnly):
+                raise OSError(output.errorString())
+
+            if output.write(content) != len(content):
+                output.cancelWriting()
+                raise OSError("Не удалось записать файл полностью.")
+
+            if not output.commit():
+                raise OSError(output.errorString())
+
+        except (OSError, ValueError, IllegalCharacterError):
+            QMessageBox.warning(
+                self,
+                "Ошибка экспорта",
+                "Не удалось сохранить отчёт. Проверьте путь, доступ к папке "
+                "и закройте файл, если он открыт в Excel.",
+            )
+            return
+
+        self.message.setText(f"Отчёт сохранён: {path}")
 
     def stop(self) -> None:
         """Отменяет загрузку и очищает данные при выходе."""
