@@ -194,3 +194,30 @@ class ProfileGrant(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+class ExchangeEvent(Base):
+    """Результат запроса данных сервисным клентом"""
+
+    __tablename__ = "exchange_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    client_id: Mapped[UUID] = mapped_column(
+        ForeignKey("service_clients.id", ondelete="RESTRICT"),
+        index=True,
+    )
+
+    # Записываем и попытки обращения к несуществующим UUID.
+    profile_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+    )
+    requested_sections: Mapped[list[str]] = mapped_column(JSONB)
+    result: Mapped[str] = mapped_column(String(50))
+    http_status: Mapped[int] = mapped_column()
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        index=True,
+    )

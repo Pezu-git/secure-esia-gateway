@@ -8,6 +8,7 @@ from server.users import router as users_router
 from server.audit import router as audit_router
 from server.profiles import router as profiles_router
 from server.service_clients import router as service_clients_router
+from server.exchange import router as exchange_router
 
 app = FastAPI(
     title="Secure ESIA Gateway",
@@ -19,6 +20,7 @@ app.include_router(users_router)
 app.include_router(audit_router)
 app.include_router(profiles_router)
 app.include_router(service_clients_router)
+app.include_router(exchange_router)
 
 class HealthResponse(BaseModel):
     """Результат проверки доступности API."""
