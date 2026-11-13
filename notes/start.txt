@@ -65,3 +65,7 @@ python -m pip freeze > requirements.txt
 ### JWT
 python -m pip install PyJWT python-multipart
 python -m pip freeze > requirements.txt
+
+### Шифр
+python -m pip install cryptography
+python -m pip freeze > requirements.txt
