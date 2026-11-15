@@ -9,6 +9,7 @@ from uuid import UUID
 
 from server.models import AuditEvent
 from server.models import ProfileEvent
+from server.models import ExchangeEvent
 
 from server.auth import DatabaseSession
 from server.permissions import require_audit_access
@@ -43,6 +44,18 @@ class ProfileEventResponse(BaseModel):
     action: str
     created_at: datetime
 
+class ExchangeEventResponse(BaseModel):
+    """Результат обращения сервисного клиента к профилю"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    client_id: UUID
+    profile_id: UUID
+    requested_sections: list[str]
+    result: str
+    http_status: int
+    created_at: datetime
 
 @router.get("", response_model=list[AuditEventResponse])
 def list_audit_events(
@@ -72,6 +85,25 @@ def list_profile_events(
     statement = (
         select(ProfileEvent)
         .order_by(ProfileEvent.created_at.desc(), ProfileEvent.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return list(session.scalars(statement).all())
+
+
+@router.get(
+    "/exchange",
+    response_model=list[ExchangeEventResponse],
+)
+def list_exchange_events(
+    session: DatabaseSession,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[ExchangeEvent]:
+    """Возвращает страницу журнала обмена с сервисными клиентами"""
+    statement = (
+        select(ExchangeEvent)
+        .order_by(ExchangeEvent.created_at.desc(), ExchangeEvent.id.desc())
         .offset(offset)
         .limit(limit)
     )
