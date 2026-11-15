@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from client.create_service_client_dialog import CreateServiceClientDialog
+from client.profile_grants_dialog import ProfileGrantsDialog
 
 
 SECTION_NAMES = {
@@ -41,6 +42,7 @@ class ServiceClientsWidget(QWidget):
         self.stopped = False
         self.reply: QNetworkReply | None = None
         self.create_dialog: CreateServiceClientDialog | None = None
+        self.grants_dialog: ProfileGrantsDialog | None = None
 
         self.network = QNetworkAccessManager(self)
         self.network.finished.connect(self.receive_clients)
@@ -61,8 +63,15 @@ class ServiceClientsWidget(QWidget):
         )
         self.table.horizontalHeader().setStretchLastSection(True)
 
+
         self.message = QLabel()
         self.create_button = QPushButton("Создать клиента")
+
+        self.grants_button = QPushButton("Доступ к профилям")
+        self.grants_button.clicked.connect(self.open_grants_dialog)
+        self.table.itemSelectionChanged.connect(self.update_buttons)
+        self.table.currentCellChanged.connect(self.update_buttons)
+
 
         self.refresh_button = QPushButton("Обновить")
         self.previous_button = QPushButton("Назад")
@@ -80,6 +89,7 @@ class ServiceClientsWidget(QWidget):
         buttons = QHBoxLayout()
         buttons.addWidget(self.refresh_button)
         buttons.addWidget(self.create_button)
+        buttons.addWidget(self.grants_button)
         buttons.addStretch()
         buttons.addWidget(self.previous_button)
         buttons.addWidget(self.next_button)
@@ -94,6 +104,9 @@ class ServiceClientsWidget(QWidget):
     def update_buttons(self) -> None:
         """Блокирует повторные запросы во время загрузки"""
         idle = self.reply is None and not self.stopped
+        self.grants_button.setEnabled(
+            idle and self.selected_client() is not None
+        )
         self.create_button.setEnabled(idle)
         self.refresh_button.setEnabled(idle)
         self.previous_button.setEnabled(idle and self.offset > 0)
@@ -238,6 +251,45 @@ class ServiceClientsWidget(QWidget):
         if result == QDialog.DialogCode.Accepted:
             self.load(0)
 
+    def selected_client(self) -> dict | None:
+        """Возвращает выбранного сервисного клиента."""
+        selected = self.table.selectionModel().selectedRows()
+        if not selected:
+            return None
+
+        item = self.table.item(selected[0].row(), 0)
+        if item is None:
+            return None
+
+        return item.data(Qt.ItemDataRole.UserRole)
+
+    def open_grants_dialog(self) -> None:
+        """Открывает разрешения выбранного клиента."""
+        if (
+            self.stopped
+            or self.reply is not None
+            or self.grants_dialog is not None
+        ):
+            return
+
+        client = self.selected_client()
+        if client is None:
+            return
+
+        self.grants_dialog = ProfileGrantsDialog(
+            api_url=self.api_url,
+            token=self.token,
+            client_id=client["id"],
+            client_name=client["name"],
+            parent=self,
+        )
+        self.grants_dialog.finished.connect(self.finish_grants_dialog)
+        self.grants_dialog.open()
+
+    def finish_grants_dialog(self, result: int) -> None:
+        """Освобождает ссылку на закрытое окно разрешений."""
+        self.grants_dialog = None
+
     def stop(self) -> None:
         """Отменяет запрос и очищает данные при выходе"""
         self.stopped = True
@@ -246,6 +298,9 @@ class ServiceClientsWidget(QWidget):
 
         if self.create_dialog is not None:
             self.create_dialog.reject()
+
+        if self.grants_dialog is not None:
+            self.grants_dialog.reject()
 
         if self.reply is not None:
             self.reply.abort()
