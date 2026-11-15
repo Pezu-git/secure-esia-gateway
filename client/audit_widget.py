@@ -8,6 +8,7 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils.exceptions import IllegalCharacterError
+from openpyxl.utils import get_column_letter
 
 from PySide6.QtCore import QUrl, QIODevice, QSaveFile
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
     QMessageBox
 )
 
+
 ACTION_NAMES = {
     "user.created": "Создание пользователя",
     "user.blocked": "Блокировка пользователя",
@@ -34,6 +36,75 @@ ACTION_NAMES = {
     "profile.updated": "Обновление профиля",
     "profile.viewed": "Просмотр содержимого профиля",
 }
+
+RESULT_NAMES = {
+    "success": "Успешно",
+    "profile_access_denied": "Нет доступа к профилю",
+    "section_access_denied": "Разделы не разрешены",
+    "profile_missing": "Профиль не найден",
+    "storage_error": "Ошибка хранилища",
+}
+
+
+JOURNAL_PATHS = {
+    "users": "/audit",
+    "profiles": "/audit/profiles",
+    "exchange": "/audit/exchange",
+}
+
+
+JOURNAL_COLUMNS = {
+    "users": [
+        ("id", "ID"),
+        ("created_at", "Время (UTC)"),
+        ("action", "Действие"),
+        ("actor_id", "ID инициатора"),
+        ("target_user_id", "ID пользователя"),
+    ],
+    "profiles": [
+        ("id", "ID"),
+        ("created_at", "Время (UTC)"),
+        ("action", "Действие"),
+        ("actor_id", "ID инициатора"),
+        ("profile_id", "UUID профиля"),
+    ],
+    "exchange": [
+        ("id", "ID"),
+        ("created_at", "Время (UTC)"),
+        ("client_id", "UUID клиента"),
+        ("profile_id", "UUID профиля"),
+        ("requested_sections", "Запрошенные разделы"),
+        ("result", "Результат"),
+        ("http_status", "HTTP-статус"),
+    ],
+}
+
+
+def format_event_value(field: str, value) -> str:
+    """Подготавливает значение события для отображения."""
+    if field == "created_at":
+        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if timestamp.tzinfo is None:
+            raise ValueError("Отсутствует часовой пояс.")
+        return timestamp.astimezone(timezone.utc).strftime(
+            "%d.%m.%Y %H:%M:%S"
+        )
+
+    if field == "action":
+        return ACTION_NAMES.get(value, value)
+
+    if field == "result":
+        return RESULT_NAMES.get(value, value)
+
+    if field == "requested_sections":
+        if (
+            not isinstance(value, list)
+            or any(not isinstance(section, str) for section in value)
+        ):
+            raise ValueError("Некорректный список разделов.")
+        return ", ".join(value)
+
+    return str(value)
 
 
 class AuditWidget(QWidget):
@@ -57,6 +128,10 @@ class AuditWidget(QWidget):
         self.journal_kind = QComboBox()
         self.journal_kind.addItem("Действия с пользователями", "users")
         self.journal_kind.addItem("Операции с профилями", "profiles")
+        self.journal_kind.addItem(
+            "Обмен с сервисными клиентами",
+            "exchange",
+        )
 
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
@@ -122,9 +197,7 @@ class AuditWidget(QWidget):
 
         self.requested_offset = offset
 
-        path = "/audit"
-        if self.journal_kind.currentData() == "profiles":
-            path = "/audit/profiles"
+        path = JOURNAL_PATHS[self.journal_kind.currentData()]
 
         request = QNetworkRequest(
             QUrl(
@@ -144,7 +217,7 @@ class AuditWidget(QWidget):
         self.update_buttons()
 
     def receive_events(self, reply: QNetworkReply) -> None:
-        """Проверяет ответ и отображает события"""
+        """Загружает события выбранного журнала"""
         self.reply = None
 
         try:
@@ -172,41 +245,23 @@ class AuditWidget(QWidget):
             if not isinstance(events, list):
                 raise ValueError("Ожидался список событий.")
 
-            # Подготавливаем все строки до изменения таблицы.
-
-            target_field = "target_user_id"
-            target_title = "ID пользователя"
-
-            if self.journal_kind.currentData() == "profiles":
-                target_field = "profile_id"
-                target_title = "UUID профиля"
-
-            self.table.setHorizontalHeaderLabels(
-                ["ID", "Время (UTC)", "Действие", "ID инициатора", target_title]
-            )
-
+            columns = JOURNAL_COLUMNS[self.journal_kind.currentData()]
             rows = []
+
             for event in events[:self.PAGE_SIZE]:
-                created_at = datetime.fromisoformat(
-                    event["created_at"].replace("Z", "+00:00")
-                )
-                if created_at.tzinfo is None:
-                    raise ValueError("У времени события отсутствует часовой пояс.")
+                if not isinstance(event, dict):
+                    raise ValueError("Некорректное событие.")
 
-                rows.append(
-                    [
-                        event["id"],
-                        created_at.astimezone(timezone.utc).strftime(
-                            "%d.%m.%Y %H:%M:%S"
-                        ),
-                        ACTION_NAMES.get(event["action"], event["action"]),
-                        event["actor_id"],
-                        event[target_field],
-                    ]
-                )
+                rows.append([
+                    format_event_value(field, event[field])
+                    for field, title in columns
+                ])
 
-            self.offset = self.requested_offset
-            self.has_next = len(events) > self.PAGE_SIZE
+            self.table.setRowCount(0)
+            self.table.setColumnCount(len(columns))
+            self.table.setHorizontalHeaderLabels(
+                [title for field, title in columns]
+            )
             self.table.setRowCount(len(rows))
 
             for row_number, values in enumerate(rows):
@@ -214,10 +269,13 @@ class AuditWidget(QWidget):
                     self.table.setItem(
                         row_number,
                         column,
-                        QTableWidgetItem(str(value)),
+                        QTableWidgetItem(value),
                     )
 
+            self.offset = self.requested_offset
+            self.has_next = len(events) > self.PAGE_SIZE
             self.table.resizeColumnsToContents()
+
             page_number = self.offset // self.PAGE_SIZE + 1
             self.message.setText(
                 f"Страница {page_number}. Событий на странице: {len(rows)}."
@@ -298,9 +356,10 @@ class AuditWidget(QWidget):
             events_sheet.freeze_panes = "A2"
             events_sheet.auto_filter.ref = events_sheet.dimensions
 
-            widths = {"A": 12, "B": 24, "C": 42, "D": 20, "E": 42}
-            for column, width in widths.items():
-                events_sheet.column_dimensions[column].width = width
+            widths = [12, 24] + [42] * (self.table.columnCount() - 2)
+            for column_number, width in enumerate(widths, start=1):
+                column_letter = get_column_letter(column_number)
+                events_sheet.column_dimensions[column_letter].width = width
 
             info_sheet = workbook.create_sheet("Параметры отчёта")
             info_sheet.append(["Параметр", "Значение"])
