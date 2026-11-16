@@ -244,3 +244,30 @@ class ServiceClientEvent(Base):
         server_default=func.now(),
         index=True,
     )
+
+class ProfileGrantEvent(Base):
+    """История установки и изменения доступа к профилям"""
+
+    __tablename__ = "profile_grant_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    client_id: Mapped[UUID] = mapped_column(
+        ForeignKey("service_clients.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    profile_id: Mapped[UUID] = mapped_column(
+        ForeignKey("signer_profiles.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    actor_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    action: Mapped[str] = mapped_column(String(50))
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        index=True,
+    )

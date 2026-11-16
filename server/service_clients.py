@@ -18,7 +18,8 @@ from server.models import (
     User,
     ProfileGrant,
     SignerProfile,
-    ServiceClientEvent
+    ServiceClientEvent,
+    ProfileGrantEvent
 )
 from server.permissions import require_security_admin
 
@@ -194,8 +195,25 @@ def set_profile_grant(
             # Повтор той же команды сохраняет сведения о предыдущем изменении.
             where=ProfileGrant.is_active.is_distinct_from(data.is_active),
         )
+        .returning(ProfileGrant.client_id)
     )
-    session.execute(statement)
+
+    changed_client_id = session.execute(statement).scalar_one_or_none()
+
+    if changed_client_id is not None:
+        session.add(
+            ProfileGrantEvent(
+                client_id=client_id,
+                profile_id=profile_id,
+                actor_id=actor.id,
+                action=(
+                    "grant.allowed"
+                    if data.is_active
+                    else "grant.denied"
+                ),
+            )
+        )
+
     session.commit()
 
     return session.get(ProfileGrant, (client_id, profile_id))

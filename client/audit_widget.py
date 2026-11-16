@@ -40,6 +40,10 @@ ACTION_NAMES = {
     "client.enabled": "Включение сервисного клиента",
     "client.disabled": "Отключение сервисного клиента",
     "client.key_rotated": "Перевыпуск API-ключа",
+
+    "grant.allowed": "Разрешение доступа к профилю",
+    "grant.denied": "Запрет доступа к профилю",
+
 }
 
 RESULT_NAMES = {
@@ -56,6 +60,7 @@ JOURNAL_PATHS = {
     "profiles": "/audit/profiles",
     "exchange": "/audit/exchange",
     "service_clients": "/audit/service-clients",
+    "profile_grants": "/audit/profile-grants",
 }
 
 
@@ -89,6 +94,14 @@ JOURNAL_COLUMNS = {
         ("action", "Действие"),
         ("actor_id", "ID инициатора"),
         ("client_id", "UUID клиента"),
+    ],
+    "profile_grants": [
+        ("id", "ID"),
+        ("created_at", "Время (UTC)"),
+        ("action", "Действие"),
+        ("actor_id", "ID инициатора"),
+        ("client_id", "UUID клиента"),
+        ("profile_id", "UUID профиля"),
     ],
 }
 
@@ -148,6 +161,10 @@ class AuditWidget(QWidget):
         self.journal_kind.addItem(
             "Управление сервисными клиентами",
             "service_clients",
+        )
+        self.journal_kind.addItem(
+            "Изменения доступа к профилям",
+            "profile_grants",
         )
 
         self.table = QTableWidget(0, 5)

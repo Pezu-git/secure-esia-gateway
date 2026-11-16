@@ -11,7 +11,8 @@ from server.models import (
     AuditEvent,
     ProfileEvent,
     ExchangeEvent,
-    ServiceClientEvent
+    ServiceClientEvent,
+    ProfileGrantEvent,
 )
 
 from server.auth import DatabaseSession
@@ -65,6 +66,18 @@ class ServiceClientEventResponse(BaseModel):
 
     id: int
     client_id: UUID
+    actor_id: int
+    action: str
+    created_at: datetime
+
+class ProfileGrantEventResponse(BaseModel):
+    """Событие изменения доступа клиента к профилю"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    client_id: UUID
+    profile_id: UUID
     actor_id: int
     action: str
     created_at: datetime
@@ -142,3 +155,26 @@ def list_service_client_events(
     )
 
     return session.scalars(statement).all()
+
+
+@router.get(
+    "/profile-grants",
+    response_model=list[ProfileGrantEventResponse],
+)
+def list_profile_grant_events(
+    session: DatabaseSession,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[ProfileGrantEvent]:
+    """Возвращает историю изменений доступа к профилям"""
+    statement = (
+        select(ProfileGrantEvent)
+        .order_by(
+            ProfileGrantEvent.created_at.desc(),
+            ProfileGrantEvent.id.desc(),
+        )
+        .offset(offset)
+        .limit(limit)
+    )
+
+    return list(session.scalars(statement).all())
