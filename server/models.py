@@ -271,3 +271,25 @@ class ProfileGrantEvent(Base):
         server_default=func.now(),
         index=True,
     )
+
+class StorageKey(Base):
+    """Сведения о зарегистрированной версии ключа шифрования"""
+
+    __tablename__ = "storage_keys"
+
+    version: Mapped[str] = mapped_column(
+        String(50),
+        primary_key=True,
+    )
+
+    # NULL означает первоначальную регистрацию служебной командой.
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+
+    # Время регистрации
+    registered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )

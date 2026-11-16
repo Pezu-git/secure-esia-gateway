@@ -1,0 +1,45 @@
+{
+    "token_data":
+    {
+        "token":"eyJ2ZXIiOjEsInR5cCI6IkpXVCIsIng1dCNTdDI1NiI6IlJrdU94cU8zZnlCQzZpb1hMNkdSVzNvbTk3UF9zVmJOSmpid0NTRFpORUEiLCJzYnQiOiJhY2Nlc3MiLCJhbGciOiJSUzI1NiJ9.eyJuYmYiOjE3OTM5ODgzNjAsInNjb3BlIjoidXNyX29yZz9vaWQ9MjQ2NzU3MTk4IGZ1bGxuYW1lP29pZD0yNDY3NTcxOTggYmlydGhkYXRlP29pZD0yNDY3NTcxOTggaWRfZG9jP29pZD0yNDY3NTcxOTggb3BlbmlkIiwiaXNzIjoiaHR0cDpcL1wvZXNpYS5nb3N1c2x1Z2kucnVcLyIsInVybjplc2lhOnNpZCI6IjM5MDMwZjg2LTQ0NzUtNDg0Zi04OWM0LWYwMGU3ODBmN2M2NiIsInVybjplc2lhOnNial9pZCI6MjQ2NzU3MTk4LCJleHAiOjE3OTM5OTkxNjAsImlhdCI6MTc5Mzk4ODM2MCwiY2xpZW50X2lkIjoiSU5PTSJ9.n6sCqwB-q_ZxUlzz_fGULDcvqRAaT8x22A7YAVEwr-_PNCiOp07Sfp_PBEHlmSGyZH0Jc-agVvbhJm6ZWpMcKD5pEUHJINC6N6lCCnMzaWpBY_5tWLbXE9FzrJRqW2b75NXLj87whEibJ428DU3SLeZqYSo5pC9XHnt1vHWTWTdbLa8cp8HtRHCfugtC1ZJRVQcZWfvn0_fV-EnZxa6C0rgbwsfee3fiA9spWAtjQtX-4A0NvcGUZXh1egCp5hbkqi1XZMCuRWz-cByrakYqYrjQPiOQdWlx44FJqDavFXAB7ceCUBW2VR9ISYPxOzKvh2SnmDn4BTCHAoa8P62Hks",
+        "timestamp":{
+            "iat":1793988360,
+            "exp":1797159516
+        },
+        "oid":111222334,
+        "refresh_token":"4498f63e-1ba1-4b00-a91b-d2d6d4c640432"
+    },
+    "personInfo":
+    {
+        "stateFacts":["EntityRoot"],
+        "firstName":"Иo",
+        "lastName":"Оc",
+        "middleName":"В",
+        "birthDate":"16.03.1987",
+        "trusted":true,
+        "citizenship":"RUS",
+        "updatedOn":1701970591,
+        "rfgUOperatorCheck":false,
+        "status":"REGISTERED",
+        "verifying":false,
+        "rIdDoc":12312358,
+        "containsUpCfmCode":false,
+        "kidAccCreatedByParent":false,
+        "eTag":"44C1155E4AB480615166707C9574C81DC620CA1G"
+    },
+    "documentInfo":
+    [
+        {
+            "stateFacts":["EntityRoot"],
+            "id":12312312,
+            "type":"RF_PASSPORT",
+            "vrfStu":"VERIFIED",
+            "series":"1112",
+            "number":"111112",
+            "issueDate":"23.05.2023",
+            "issueId":"111112",
+            "issuedBy":"ГУ МВД РОССИИ ПО Г. МОСКВЕ",
+            "eTag":"32B46D0AAC9382524ED3B5BEE9BAA3227FBC167S"
+        }
+    ]
+}
