@@ -149,17 +149,12 @@ def import_profile(
                 detail="Запись изменилась. Повторите загрузку.",
             )
 
-        if profile.key_version != KEY_VERSION:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Версия ключа записи пока не поддерживается.",
-            )
-
         try:
             previous = decrypt_profile(
                 profile.id,
                 profile.nonce,
                 profile.ciphertext,
+                key_version=profile.key_version,
             )
             previous_iat = previous["token_data"]["timestamp"]["iat"]
 
@@ -243,17 +238,12 @@ def get_profile_details(
             detail="Профиль не найден.",
         )
 
-    if profile.key_version != KEY_VERSION:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Версия ключа записи пока не поддерживается.",
-        )
-
     try:
         data = decrypt_profile(
             profile.id,
             profile.nonce,
             profile.ciphertext,
+            key_version=profile.key_version,
         )
 
         response = ProfileDetailsResponse(

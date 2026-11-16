@@ -16,7 +16,7 @@ from server.models import (
     SignerProfile,
 )
 from server.service_auth import get_service_client
-from server.storage_crypto import KEY_VERSION, decrypt_profile
+from server.storage_crypto import decrypt_profile
 
 
 router = APIRouter(prefix="/exchange", tags=["Обмен данными"])
@@ -108,13 +108,11 @@ def read_profile(
         )
 
     try:
-        if profile.key_version != KEY_VERSION:
-            raise ValueError("Неподдерживаемая версия ключа.")
-
         payload = decrypt_profile(
             profile.id,
             profile.nonce,
             profile.ciphertext,
+            key_version=profile.key_version,
         )
         selected_data = {
             section: payload[section]
