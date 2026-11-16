@@ -13,7 +13,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert
 
 from server.auth import DatabaseSession
-from server.models import ServiceClient, User, ProfileGrant, SignerProfile
+from server.models import (
+    ServiceClient,
+    User,
+    ProfileGrant,
+    SignerProfile,
+    ServiceClientEvent
+)
 from server.permissions import require_security_admin
 
 
@@ -69,6 +75,11 @@ class ProfileGrantResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+class ServiceClientStatusUpdate(BaseModel):
+    """Желаемое состояние сервисного клиента"""
+
+    is_active: StrictBool
+
 @router.post(
     "",
     response_model=ServiceClientCreated,
@@ -93,6 +104,14 @@ def create_service_client(
     session.add(client)
 
     try:
+        session.flush()
+        session.add(
+            ServiceClientEvent(
+                client_id=client.id,
+                actor_id=actor.id,
+                action="client.created",
+            )
+        )
         session.commit()
     except IntegrityError as error:
         session.rollback()
@@ -209,3 +228,89 @@ def list_profile_grants(
         .limit(limit)
     )
     return list(session.scalars(statement).all())
+
+@router.patch(
+    "/{client_id}/status",
+    response_model=ServiceClientResponse,
+)
+def update_service_client_status(
+    client_id: UUID,
+    data: ServiceClientStatusUpdate,
+    session: DatabaseSession,
+    actor: Annotated[User, Depends(require_security_admin)],
+) -> ServiceClient:
+    """Отключает или включает сервисного клиента."""
+    client = session.get(
+        ServiceClient,
+        client_id,
+        with_for_update=True,
+    )
+    if client is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Сервисный клиент не найден.",
+        )
+
+    if client.is_active != data.is_active:
+        client.is_active = data.is_active
+        session.add(
+            ServiceClientEvent(
+                client_id=client.id,
+                actor_id=actor.id,
+                action=(
+                    "client.enabled"
+                    if data.is_active
+                    else "client.disabled"
+                ),
+            )
+        )
+
+    session.commit()
+    session.refresh(client)
+    return client
+
+@router.post(
+    "/{client_id}/rotate-key",
+    response_model=ServiceClientCreated,
+)
+def rotate_service_client_key(
+    client_id: UUID,
+    session: DatabaseSession,
+    actor: Annotated[User, Depends(require_security_admin)],
+) -> ServiceClientCreated:
+    """Заменяет API-ключ и однократно возвращает новое значение."""
+    client = session.get(
+        ServiceClient,
+        client_id,
+        with_for_update=True,
+    )
+    if client is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Сервисный клиент не найден.",
+        )
+
+    api_key = f"{client.id}.{secrets.token_urlsafe(32)}"
+    client.key_hash = hashlib.sha256(
+        api_key.encode("utf-8")
+    ).hexdigest()
+
+    session.add(
+        ServiceClientEvent(
+            client_id=client.id,
+            actor_id=actor.id,
+            action="client.key_rotated",
+        )
+    )
+    session.commit()
+    session.refresh(client)
+
+    return ServiceClientCreated(
+        id=client.id,
+        name=client.name,
+        allowed_sections=client.allowed_sections,
+        is_active=client.is_active,
+        created_by_id=client.created_by_id,
+        created_at=client.created_at,
+        api_key=api_key,
+    )
