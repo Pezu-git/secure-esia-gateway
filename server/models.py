@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, func, true, LargeBinary, Uuid
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, func, true, LargeBinary, Uuid, CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -315,4 +315,22 @@ class StorageKeyEvent(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         index=True,
+    )
+
+class StorageSettings(Base):
+    """Единственная запись с настройками шифрования хранилища"""
+
+    __tablename__ = "storage_settings"
+
+    __table_args__ = (
+        CheckConstraint(
+            "id = 1",
+            name="ck_storage_settings_singleton",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    active_key_version: Mapped[str] = mapped_column(
+        ForeignKey("storage_keys.version", ondelete="RESTRICT"),
     )

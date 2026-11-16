@@ -10,7 +10,6 @@ from sqlalchemy import func, select
 from server.auth import DatabaseSession
 from server.permissions import require_security_admin
 from server.storage_crypto import (
-    KEY_VERSION,
     load_cipher,
     get_key_path
 )
@@ -19,7 +18,9 @@ from server.models import (
     StorageKey,
     StorageKeyEvent,
     User,
+    StorageSettings
 )
+from server.key_registry import get_active_key_version
 
 
 router = APIRouter(
@@ -45,6 +46,11 @@ class StorageKeyResponse(BaseModel):
     used_for_new_profiles: bool
     profile_count: int
     file_status: KeyFileStatus
+
+class StorageKeyActivationResponse(BaseModel):
+    """Результат выбора ключа для последующих записей"""
+    active_key_version: str
+    changed: bool
 
 
 def check_key_file(version: str) -> KeyFileStatus:
@@ -113,6 +119,13 @@ def list_storage_keys(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[StorageKeyResponse]:
     """Возвращает версии ключей и кол-во использующих их профилей"""
+    try:
+        active_version = get_active_key_version(session)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Активный ключ хранилища не настроен.",
+        ) from None
     profile_counts = (
         select(
             SignerProfile.key_version.label("version"),
@@ -150,7 +163,7 @@ def list_storage_keys(
                 version=key.version,
                 created_by_id=key.created_by_id,
                 registered_at=key.registered_at,
-                used_for_new_profiles=key.version == KEY_VERSION,
+                used_for_new_profiles=key.version == active_version,
                 profile_count=profile_count,
                 file_status=check_key_file(key.version),
             )
@@ -243,4 +256,65 @@ def create_storage_key(
         used_for_new_profiles=False,
         profile_count=0,
         file_status=check_key_file(key.version),
+    )
+
+@router.post(
+    "/{key_version}/activate",
+    response_model=StorageKeyActivationResponse,
+)
+def activate_storage_key(
+    key_version: str,
+    session: DatabaseSession,
+    actor: Annotated[User, Depends(require_security_admin)],
+) -> StorageKeyActivationResponse:
+    """Выбирает ключ для новых и обновляемых профилей"""
+    settings = session.scalar(
+        select(StorageSettings)
+        .where(StorageSettings.id == 1)
+        .with_for_update()
+    )
+
+    if settings is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Настройки хранилища не инициализированы.",
+        )
+
+    key = session.get(StorageKey, key_version)
+
+    if key is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Версия ключа не зарегистрирована.",
+        )
+
+    try:
+        load_cipher(key.version)
+    except (OSError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Выбранный ключ недоступен или имеет "
+                "некорректный формат."
+            ),
+        ) from None
+
+    changed = settings.active_key_version != key.version
+
+    if changed:
+        settings.active_key_version = key.version
+
+        session.add(
+            StorageKeyEvent(
+                key_version=key.version,
+                actor_id=actor.id,
+                action="key.activated",
+            )
+        )
+
+    session.commit()
+
+    return StorageKeyActivationResponse(
+        active_key_version=key.version,
+        changed=changed,
     )
