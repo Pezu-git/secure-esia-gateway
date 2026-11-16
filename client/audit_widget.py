@@ -1,4 +1,4 @@
-"""Просмотр журнала административных действий."""
+"""Просмотр и экспорт журналов аудита"""
 
 import json
 from datetime import datetime, timezone
@@ -35,6 +35,11 @@ ACTION_NAMES = {
     "profile.created": "Загрузка нового профиля",
     "profile.updated": "Обновление профиля",
     "profile.viewed": "Просмотр содержимого профиля",
+
+    "client.created": "Создание сервисного клиента",
+    "client.enabled": "Включение сервисного клиента",
+    "client.disabled": "Отключение сервисного клиента",
+    "client.key_rotated": "Перевыпуск API-ключа",
 }
 
 RESULT_NAMES = {
@@ -50,6 +55,7 @@ JOURNAL_PATHS = {
     "users": "/audit",
     "profiles": "/audit/profiles",
     "exchange": "/audit/exchange",
+    "service_clients": "/audit/service-clients",
 }
 
 
@@ -76,6 +82,13 @@ JOURNAL_COLUMNS = {
         ("requested_sections", "Запрошенные разделы"),
         ("result", "Результат"),
         ("http_status", "HTTP-статус"),
+    ],
+    "service_clients": [
+        ("id", "ID"),
+        ("created_at", "Время (UTC)"),
+        ("action", "Действие"),
+        ("actor_id", "ID инициатора"),
+        ("client_id", "UUID клиента"),
     ],
 }
 
@@ -131,6 +144,10 @@ class AuditWidget(QWidget):
         self.journal_kind.addItem(
             "Обмен с сервисными клиентами",
             "exchange",
+        )
+        self.journal_kind.addItem(
+            "Управление сервисными клиентами",
+            "service_clients",
         )
 
         self.table = QTableWidget(0, 5)
