@@ -5,20 +5,26 @@ import secrets
 from datetime import datetime
 from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query,HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel,Field
 from sqlalchemy import func, select
+from cryptography.exceptions import InvalidTag
+
 from server.auth import DatabaseSession
 from server.permissions import require_security_admin
 from server.storage_crypto import (
     load_cipher,
-    get_key_path
+    get_key_path,
+    decrypt_profile,
+    encrypt_profile,
+
 )
 from server.models import (
     SignerProfile,
     StorageKey,
     StorageKeyEvent,
     User,
-    StorageSettings
+    StorageSettings,
+    ProfileEvent,
 )
 from server.key_registry import get_active_key_version
 
@@ -51,6 +57,21 @@ class StorageKeyActivationResponse(BaseModel):
     """Результат выбора ключа для последующих записей"""
     active_key_version: str
     changed: bool
+
+class ProfileReencryptionRequest(BaseModel):
+    """Ограничение количества записей в одной транзакции"""
+    batch_size: int = Field(
+        default=20,
+        ge=1,
+        le=50,
+        strict=True,
+    )
+
+class ProfileReencryptionResponse(BaseModel):
+    """Результат обработки одного пакета профилей"""
+    target_key_version: str
+    processed_count: int
+    remaining_count: int
 
 
 def check_key_file(version: str) -> KeyFileStatus:
@@ -318,3 +339,133 @@ def activate_storage_key(
         active_key_version=key.version,
         changed=changed,
     )
+
+@router.post(
+    "/{key_version}/reencrypt",
+    response_model=ProfileReencryptionResponse,
+)
+def reencrypt_profiles(
+    key_version: str,
+    request: ProfileReencryptionRequest,
+    session: DatabaseSession,
+    actor: Annotated[User, Depends(require_security_admin)],
+) -> ProfileReencryptionResponse:
+    """Перешифровывает пакет профилей на текущий активный ключ"""
+    try:
+        active_version = get_active_key_version(
+            session,
+            lock_selection=True,
+        )
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Активный ключ хранилища не настроен.",
+        ) from None
+
+    # Защита от запуска по устаревшему состоянию интерфейса.
+    if key_version != active_version:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Выбранная версия больше не является активной. "
+                "Обновите реестр ключей."
+            ),
+        )
+
+    try:
+        load_cipher(active_version)
+    except (OSError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Активный ключ недоступен или некорректен.",
+        ) from None
+
+    statement = (
+        select(SignerProfile)
+        .where(SignerProfile.key_version != active_version)
+        .order_by(SignerProfile.id)
+        .limit(request.batch_size)
+        .with_for_update(skip_locked=True)
+    )
+
+    profiles = list(session.scalars(statement).all())
+
+    # Сначала готовится весь пакет. Изменения моделей выполняются
+    # только после успешной криптографической обработки всех записей.
+    prepared_profiles = []
+
+    try:
+        for profile in profiles:
+            payload = decrypt_profile(
+                profile.id,
+                profile.nonce,
+                profile.ciphertext,
+                key_version=profile.key_version,
+            )
+
+            nonce, ciphertext = encrypt_profile(
+                profile.id,
+                payload,
+                key_version=active_version,
+            )
+
+            prepared_profiles.append(
+                (profile, nonce, ciphertext)
+            )
+
+    except (OSError, ValueError, InvalidTag, TypeError):
+        session.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Пакет не сохранён: не удалось обработать один "
+                "из профилей. Проверьте исходные ключи "
+                "и целостность записей."
+            ),
+        ) from None
+
+    for profile, nonce, ciphertext in prepared_profiles:
+        profile.nonce = nonce
+        profile.ciphertext = ciphertext
+        profile.key_version = active_version
+
+        session.add(
+            ProfileEvent(
+                actor_id=actor.id,
+                profile_id=profile.id,
+                action="profile.reencrypted",
+            )
+        )
+
+    processed_count = len(prepared_profiles)
+
+    if processed_count:
+        session.add(
+            StorageKeyEvent(
+                key_version=active_version,
+                actor_id=actor.id,
+                action="key.reencrypted",
+            )
+        )
+
+    # Применяем изменения внутри текущей транзакции,
+    # чтобы подсчёт учитывал обработанный пакет.
+    session.flush()
+
+    remaining_count = session.scalar(
+        select(func.count())
+        .select_from(SignerProfile)
+        .where(SignerProfile.key_version != active_version)
+    )
+
+    response = ProfileReencryptionResponse(
+        target_key_version=active_version,
+        processed_count=processed_count,
+        remaining_count=remaining_count,
+    )
+
+    # Профили и события аудита сохраняются вместе.
+    session.commit()
+
+    return response
