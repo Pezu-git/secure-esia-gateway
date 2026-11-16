@@ -45,7 +45,7 @@ ACTION_NAMES = {
     "grant.denied": "Запрет доступа к профилю",
 
     "key.created": "Создание версии ключа",
-
+    "key.activated": "Выбор ключа для новых записей",
 }
 
 RESULT_NAMES = {

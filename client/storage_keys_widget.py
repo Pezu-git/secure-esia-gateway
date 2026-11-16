@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime
+from urllib.parse import quote
 
 from PySide6.QtCore import QByteArray, Qt, QUrl
 from PySide6.QtNetwork import (
@@ -92,9 +93,10 @@ class StorageKeysWidget(QWidget):
         self.stopped = False
 
         # После неопределённого результата POST сначала обновляем список.
-        self.creation_uncertain = False
+        self.mutation_uncertain = False
 
         self.operation = ""
+        self.activation_version = ""
         self.reply: QNetworkReply | None = None
 
         self.network = QNetworkAccessManager(self)
@@ -121,8 +123,9 @@ class StorageKeysWidget(QWidget):
         self.table.horizontalHeader().setStretchLastSection(True)
 
         description = QLabel(
-            "Ключи хранятся на сервере. "
-            "Создание новой версии пока не переключает шифрование профилей."
+            "Ключи хранятся на сервере. Выбранный активный ключ "
+            "используется для новых и обновляемых профилей. "
+            "Остальные профили читаются своими прежними ключами."
         )
         description.setWordWrap(True)
 
@@ -134,6 +137,9 @@ class StorageKeysWidget(QWidget):
         self.create_button = QPushButton("Создать версию ключа")
         self.previous_button = QPushButton("Назад")
         self.next_button = QPushButton("Далее")
+        self.activate_button = QPushButton(
+            "Использовать для новых записей"
+        )
 
         self.refresh_button.clicked.connect(lambda: self.load(0))
         self.create_button.clicked.connect(self.create_key)
@@ -143,10 +149,13 @@ class StorageKeysWidget(QWidget):
         self.next_button.clicked.connect(
             lambda: self.load(self.offset + self.PAGE_SIZE)
         )
+        self.activate_button.clicked.connect(self.activate_key)
+        self.table.itemSelectionChanged.connect(self.update_buttons)
 
         buttons = QHBoxLayout()
         buttons.addWidget(self.refresh_button)
         buttons.addWidget(self.create_button)
+        buttons.addWidget(self.activate_button)
         buttons.addStretch()
         buttons.addWidget(self.previous_button)
         buttons.addWidget(self.next_button)
@@ -160,15 +169,23 @@ class StorageKeysWidget(QWidget):
         self.load(0)
 
     def update_buttons(self) -> None:
-        """Запрещает параллельные запросы из этого раздела"""
+        """Обновляет доступность действий с выбранным ключом"""
         idle = self.reply is None and not self.stopped
+        key = self.selected_key()
+        can_change = idle and not self.mutation_uncertain
 
         self.refresh_button.setEnabled(idle)
-        self.create_button.setEnabled(
-            idle and not self.creation_uncertain
+        self.create_button.setEnabled(can_change)
+        self.activate_button.setEnabled(
+            can_change
+            and key is not None
+            and not key["used_for_new_profiles"]
+            and key["file_status"] == "available"
         )
+
         self.previous_button.setEnabled(idle and self.offset > 0)
         self.next_button.setEnabled(idle and self.has_next)
+        self.table.setEnabled(idle)
 
     def make_request(self, path: str) -> QNetworkRequest:
         """Создаёт запрос с текущим токеном авторизации"""
@@ -204,7 +221,7 @@ class StorageKeysWidget(QWidget):
         if (
             self.stopped
             or self.reply is not None
-            or self.creation_uncertain
+            or self.mutation_uncertain
         ):
             return
 
@@ -226,7 +243,7 @@ class StorageKeysWidget(QWidget):
             return
 
         self.operation = "create"
-        self.creation_uncertain = True
+        self.mutation_uncertain = True
         self.message.setText("Создание новой версии ключа…")
 
         self.reply = self.network.post(
@@ -236,7 +253,7 @@ class StorageKeysWidget(QWidget):
         self.update_buttons()
 
     def receive_response(self, reply: QNetworkReply) -> None:
-        """Обрабатывает список ключей или результат создания."""
+        """Обрабатывает просмотр, создание и переключение ключей"""
         operation = self.operation
         self.reply = None
         reload_page = False
@@ -257,6 +274,7 @@ class StorageKeysWidget(QWidget):
                 messages = {
                     401: "Срок входа истёк. Войдите заново.",
                     403: "Нет прав на управление ключами.",
+                    404: "Выбранная версия ключа не найдена.",
                     409: "Реестр ключей не инициализирован.",
                     503: "Операция с ключами временно недоступна.",
                 }
@@ -266,10 +284,10 @@ class StorageKeysWidget(QWidget):
                     "Не удалось получить ответ сервера.",
                 )
 
-                if operation == "create":
+                if operation in {"create", "activate"}:
                     message += (
-                        " Обновите список и журнал перед повторным "
-                        "созданием: операция могла выполниться."
+                        " Обновите список и журнал перед повторной "
+                        "попыткой: операция могла выполниться."
                     )
 
                 self.message.setText(message)
@@ -278,17 +296,28 @@ class StorageKeysWidget(QWidget):
             data = json.loads(bytes(reply.readAll()))
 
             if operation == "create":
-                # Проверяем структуру ответа перед обновлением списка.
                 prepare_key_row(data)
                 reload_page = True
-            else:
+
+            elif operation == "activate":
+                if (
+                    not isinstance(data, dict)
+                    or data.get("active_key_version")
+                    != self.activation_version
+                    or type(data.get("changed")) is not bool
+                ):
+                    raise ValueError(
+                        "Некорректное подтверждение переключения."
+                    )
+
+                reload_page = True
+
+            elif operation == "list":
                 if not isinstance(data, list):
                     raise ValueError("Ожидался список ключей.")
 
-                rows = [
-                    prepare_key_row(key)
-                    for key in data[:self.PAGE_SIZE]
-                ]
+                page = data[:self.PAGE_SIZE]
+                rows = [prepare_key_row(key) for key in page]
 
                 self.table.setRowCount(len(rows))
 
@@ -300,21 +329,31 @@ class StorageKeysWidget(QWidget):
                             QTableWidgetItem(value),
                         )
 
+                    # Метаданные нужны для действий с выбранной строкой
+                    self.table.item(row_number, 0).setData(
+                        Qt.ItemDataRole.UserRole,
+                        page[row_number],
+                    )
+
                 self.offset = self.requested_offset
                 self.has_next = len(data) > self.PAGE_SIZE
-                self.creation_uncertain = False
+                self.mutation_uncertain = False
                 self.table.resizeColumnsToContents()
 
                 page_number = self.offset // self.PAGE_SIZE + 1
+
                 self.message.setText(
                     f"Страница {page_number}. "
                     f"Версий на странице: {len(rows)}."
                 )
 
+            else:
+                raise ValueError("Неизвестная операция.")
+
         except (ValueError, TypeError, KeyError, AttributeError):
-            if operation == "create":
+            if operation in {"create", "activate"}:
                 self.message.setText(
-                    "Получен некорректный ответ на создание ключа. "
+                    "Получен некорректный ответ на изменение. "
                     "Обновите список и журнал перед повторной попыткой."
                 )
             else:
@@ -327,6 +366,76 @@ class StorageKeysWidget(QWidget):
 
         if reload_page and not self.stopped:
             self.load(0)
+
+
+    def selected_key(self) -> dict | None:
+        """Возвращает метаданные выбранной версии ключа"""
+        selected = self.table.selectionModel().selectedRows()
+        if not selected:
+            return None
+
+        item = self.table.item(selected[0].row(), 0)
+        if item is None:
+            return None
+
+        key = item.data(Qt.ItemDataRole.UserRole)
+        return key if isinstance(key, dict) else None
+
+    def activate_key(self) -> None:
+        """Запрашивает переключение ключа после подтверждения"""
+        if (
+            self.stopped
+            or self.reply is not None
+            or self.mutation_uncertain
+        ):
+            return
+
+        key = self.selected_key()
+
+        if (
+            key is None
+            or key["used_for_new_profiles"]
+            or key["file_status"] != "available"
+        ):
+            return
+
+        version = key["version"]
+
+        answer = QMessageBox.question(
+            self,
+            "Переключить ключ шифрования",
+            f"Использовать {version} для новых и обновляемых профилей?\n\n"
+            "Существующие профили не будут автоматически "
+            "перешифрованы. Их прежние ключи необходимо сохранить.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+
+        if (
+            answer != QMessageBox.StandardButton.Yes
+            or self.stopped
+            or self.reply is not None
+            or self.mutation_uncertain
+        ):
+            return
+
+        self.operation = "activate"
+        self.activation_version = version
+        self.mutation_uncertain = True
+
+        self.message.setText(
+            f"Переключение ключа на {version}…"
+        )
+
+        encoded_version = quote(version, safe="")
+
+        self.reply = self.network.post(
+            self.make_request(
+                f"/storage-keys/{encoded_version}/activate"
+            ),
+            QByteArray(),
+        )
+        self.update_buttons()
 
     def stop(self) -> None:
         """Очищает данные и отменяет запрос при выходе"""
