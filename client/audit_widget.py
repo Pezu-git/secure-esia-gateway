@@ -44,6 +44,8 @@ ACTION_NAMES = {
     "grant.allowed": "Разрешение доступа к профилю",
     "grant.denied": "Запрет доступа к профилю",
 
+    "key.created": "Создание версии ключа",
+
 }
 
 RESULT_NAMES = {
@@ -61,6 +63,7 @@ JOURNAL_PATHS = {
     "exchange": "/audit/exchange",
     "service_clients": "/audit/service-clients",
     "profile_grants": "/audit/profile-grants",
+    "storage_keys": "/audit/storage-keys",
 }
 
 
@@ -102,6 +105,13 @@ JOURNAL_COLUMNS = {
         ("actor_id", "ID инициатора"),
         ("client_id", "UUID клиента"),
         ("profile_id", "UUID профиля"),
+    ],
+    "storage_keys": [
+        ("id", "ID"),
+        ("created_at", "Время (UTC)"),
+        ("action", "Действие"),
+        ("actor_id", "ID инициатора"),
+        ("key_version", "Версия ключа"),
     ],
 }
 
@@ -165,6 +175,10 @@ class AuditWidget(QWidget):
         self.journal_kind.addItem(
             "Изменения доступа к профилям",
             "profile_grants",
+        )
+        self.journal_kind.addItem(
+            "Управление ключами хранилища",
+            "storage_keys",
         )
 
         self.table = QTableWidget(0, 5)

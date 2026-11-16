@@ -1,0 +1,340 @@
+"""Просмотр версий ключей и создание нового ключа"""
+
+import json
+from datetime import datetime
+
+from PySide6.QtCore import QByteArray, Qt, QUrl
+from PySide6.QtNetwork import (
+    QNetworkAccessManager,
+    QNetworkReply,
+    QNetworkRequest,
+)
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+FILE_STATUS_NAMES = {
+    "available": "Доступен",
+    "missing": "Отсутствует",
+    "invalid": "Некорректный формат",
+    "unreadable": "Ошибка чтения",
+}
+
+
+def prepare_key_row(key: dict) -> list[str]:
+    """Проверяет метаданные ключа и готовит строку таблицы"""
+    if not isinstance(key, dict):
+        raise ValueError("Ожидался объект ключа.")
+
+    version = key["version"]
+    actor_id = key["created_by_id"]
+    profile_count = key["profile_count"]
+    used_for_new_profiles = key["used_for_new_profiles"]
+    file_status = key["file_status"]
+
+    if (
+        not isinstance(version, str)
+        or not version
+        or (actor_id is not None and type(actor_id) is not int)
+        or type(profile_count) is not int
+        or profile_count < 0
+        or type(used_for_new_profiles) is not bool
+        or not isinstance(file_status, str)
+        or file_status not in FILE_STATUS_NAMES
+    ):
+        raise ValueError("Некорректные метаданные ключа.")
+
+    registered_at = datetime.fromisoformat(
+        key["registered_at"].replace("Z", "+00:00")
+    )
+    if registered_at.tzinfo is None:
+        raise ValueError("Не указан часовой пояс.")
+
+    return [
+        version,
+        "Да" if used_for_new_profiles else "Нет",
+        str(profile_count),
+        FILE_STATUS_NAMES[file_status],
+        str(actor_id) if actor_id is not None else "Служебная регистрация",
+        registered_at.astimezone().strftime(
+            "%d.%m.%Y %H:%M:%S %z"
+        ),
+    ]
+
+
+class StorageKeysWidget(QWidget):
+    """Работает с метаданными ключей без получения их содержимого"""
+
+    PAGE_SIZE = 50
+
+    def __init__(
+        self,
+        api_url: str,
+        token: str,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+
+        self.api_url = api_url
+        self.token = token
+        self.offset = 0
+        self.requested_offset = 0
+        self.has_next = False
+        self.stopped = False
+
+        # После неопределённого результата POST сначала обновляем список.
+        self.creation_uncertain = False
+
+        self.operation = ""
+        self.reply: QNetworkReply | None = None
+
+        self.network = QNetworkAccessManager(self)
+        self.network.finished.connect(self.receive_response)
+
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels([
+            "Версия",
+            "Для новых профилей",
+            "Профилей",
+            "Файл ключа",
+            "ID создателя",
+            "Зарегистрирован, местное время",
+        ])
+        self.table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self.table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.table.horizontalHeader().setStretchLastSection(True)
+
+        description = QLabel(
+            "Ключи хранятся на сервере. "
+            "Создание новой версии пока не переключает шифрование профилей."
+        )
+        description.setWordWrap(True)
+
+        self.message = QLabel()
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
+        self.message.setWordWrap(True)
+
+        self.refresh_button = QPushButton("Обновить")
+        self.create_button = QPushButton("Создать версию ключа")
+        self.previous_button = QPushButton("Назад")
+        self.next_button = QPushButton("Далее")
+
+        self.refresh_button.clicked.connect(lambda: self.load(0))
+        self.create_button.clicked.connect(self.create_key)
+        self.previous_button.clicked.connect(
+            lambda: self.load(max(0, self.offset - self.PAGE_SIZE))
+        )
+        self.next_button.clicked.connect(
+            lambda: self.load(self.offset + self.PAGE_SIZE)
+        )
+
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.refresh_button)
+        buttons.addWidget(self.create_button)
+        buttons.addStretch()
+        buttons.addWidget(self.previous_button)
+        buttons.addWidget(self.next_button)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(description)
+        layout.addWidget(self.table)
+        layout.addWidget(self.message)
+        layout.addLayout(buttons)
+
+        self.load(0)
+
+    def update_buttons(self) -> None:
+        """Запрещает параллельные запросы из этого раздела"""
+        idle = self.reply is None and not self.stopped
+
+        self.refresh_button.setEnabled(idle)
+        self.create_button.setEnabled(
+            idle and not self.creation_uncertain
+        )
+        self.previous_button.setEnabled(idle and self.offset > 0)
+        self.next_button.setEnabled(idle and self.has_next)
+
+    def make_request(self, path: str) -> QNetworkRequest:
+        """Создаёт запрос с текущим токеном авторизации"""
+        request = QNetworkRequest(QUrl(f"{self.api_url}{path}"))
+        request.setTransferTimeout(10_000)
+        request.setRawHeader(
+            b"Authorization",
+            f"Bearer {self.token}".encode("utf-8"),
+        )
+        return request
+
+    def load(self, offset: int) -> None:
+        """Запрашивает страницу и дополнительную запись для навигации"""
+        if self.stopped or self.reply is not None:
+            return
+
+        self.operation = "list"
+        self.requested_offset = offset
+        self.has_next = False
+        self.table.setRowCount(0)
+
+        request = self.make_request(
+            "/storage-keys"
+            f"?offset={offset}&limit={self.PAGE_SIZE + 1}"
+        )
+
+        self.message.setText("Загрузка реестра ключей…")
+        self.reply = self.network.get(request)
+        self.update_buttons()
+
+    def create_key(self) -> None:
+        """Отправляет запрос создания после подтверждения пользователя"""
+        if (
+            self.stopped
+            or self.reply is not None
+            or self.creation_uncertain
+        ):
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Создать ключ",
+            "Создать новую версию ключа на сервере?\n\n"
+            "Текущий ключ шифрования останется прежним.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+
+        # За время работы диалога состояние приложения могло измениться.
+        if (
+            answer != QMessageBox.StandardButton.Yes
+            or self.stopped
+            or self.reply is not None
+        ):
+            return
+
+        self.operation = "create"
+        self.creation_uncertain = True
+        self.message.setText("Создание новой версии ключа…")
+
+        self.reply = self.network.post(
+            self.make_request("/storage-keys"),
+            QByteArray(),
+        )
+        self.update_buttons()
+
+    def receive_response(self, reply: QNetworkReply) -> None:
+        """Обрабатывает список ключей или результат создания."""
+        operation = self.operation
+        self.reply = None
+        reload_page = False
+
+        try:
+            if self.stopped:
+                return
+
+            status_code = reply.attribute(
+                QNetworkRequest.Attribute.HttpStatusCodeAttribute
+            )
+            expected_status = 201 if operation == "create" else 200
+
+            if (
+                status_code != expected_status
+                or reply.error() != QNetworkReply.NetworkError.NoError
+            ):
+                messages = {
+                    401: "Срок входа истёк. Войдите заново.",
+                    403: "Нет прав на управление ключами.",
+                    409: "Реестр ключей не инициализирован.",
+                    503: "Операция с ключами временно недоступна.",
+                }
+
+                message = messages.get(
+                    status_code,
+                    "Не удалось получить ответ сервера.",
+                )
+
+                if operation == "create":
+                    message += (
+                        " Обновите список и журнал перед повторным "
+                        "созданием: операция могла выполниться."
+                    )
+
+                self.message.setText(message)
+                return
+
+            data = json.loads(bytes(reply.readAll()))
+
+            if operation == "create":
+                # Проверяем структуру ответа перед обновлением списка.
+                prepare_key_row(data)
+                reload_page = True
+            else:
+                if not isinstance(data, list):
+                    raise ValueError("Ожидался список ключей.")
+
+                rows = [
+                    prepare_key_row(key)
+                    for key in data[:self.PAGE_SIZE]
+                ]
+
+                self.table.setRowCount(len(rows))
+
+                for row_number, values in enumerate(rows):
+                    for column, value in enumerate(values):
+                        self.table.setItem(
+                            row_number,
+                            column,
+                            QTableWidgetItem(value),
+                        )
+
+                self.offset = self.requested_offset
+                self.has_next = len(data) > self.PAGE_SIZE
+                self.creation_uncertain = False
+                self.table.resizeColumnsToContents()
+
+                page_number = self.offset // self.PAGE_SIZE + 1
+                self.message.setText(
+                    f"Страница {page_number}. "
+                    f"Версий на странице: {len(rows)}."
+                )
+
+        except (ValueError, TypeError, KeyError, AttributeError):
+            if operation == "create":
+                self.message.setText(
+                    "Получен некорректный ответ на создание ключа. "
+                    "Обновите список и журнал перед повторной попыткой."
+                )
+            else:
+                self.message.setText(
+                    "Сервер вернул некорректный список ключей."
+                )
+        finally:
+            reply.deleteLater()
+            self.update_buttons()
+
+        if reload_page and not self.stopped:
+            self.load(0)
+
+    def stop(self) -> None:
+        """Очищает данные и отменяет запрос при выходе"""
+        self.stopped = True
+        self.token = ""
+        self.table.setRowCount(0)
+
+        if self.reply is not None:
+            self.reply.abort()
+
+        self.update_buttons()

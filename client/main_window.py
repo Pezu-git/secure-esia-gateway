@@ -17,6 +17,7 @@ from client.constants import ROLE_NAMES
 from client.users_widget import UsersWidget
 from client.profiles_widget import ProfilesWidget
 from client.service_clients_widget import ServiceClientsWidget
+from client.storage_keys_widget import StorageKeysWidget
 
 
 class MainWindow(QMainWindow):
@@ -39,6 +40,7 @@ class MainWindow(QMainWindow):
         self.audit_widget: AuditWidget | None = None
         self.profiles_widget: ProfilesWidget | None = None
         self.service_clients_widget: ServiceClientsWidget | None = None
+        self.storage_keys_widget: StorageKeysWidget | None = None
 
         self.setWindowTitle("Защищённое хранилище")
         self.resize(1000, 600)
@@ -90,6 +92,17 @@ class MainWindow(QMainWindow):
                 "Сервисные клиенты",
             )
 
+        if role_code == "security_admin":
+            self.storage_keys_widget = StorageKeysWidget(
+                api_url=api_url,
+                token=access_token,
+                parent=self,
+            )
+            self.tabs.addTab(
+                self.storage_keys_widget,
+                "Ключи хранилища",
+            )
+
         if role_code in {"security_admin", "operator"}:
             self.profiles_widget = ProfilesWidget(
                 api_url=api_url,
@@ -124,6 +137,9 @@ class MainWindow(QMainWindow):
 
         if self.service_clients_widget is not None:
             self.service_clients_widget.stop()
+
+        if self.storage_keys_widget is not None:
+            self.storage_keys_widget.stop()
 
         self.access_token = ""
         self.session_ended.emit()
