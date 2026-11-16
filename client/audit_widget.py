@@ -35,6 +35,7 @@ ACTION_NAMES = {
     "profile.created": "Загрузка нового профиля",
     "profile.updated": "Обновление профиля",
     "profile.viewed": "Просмотр содержимого профиля",
+    "profile.reencrypted": "Перешифрование профиля",
 
     "client.created": "Создание сервисного клиента",
     "client.enabled": "Включение сервисного клиента",
@@ -46,6 +47,7 @@ ACTION_NAMES = {
 
     "key.created": "Создание версии ключа",
     "key.activated": "Выбор ключа для новых записей",
+    "key.reencrypted": "Перешифрование пакета профилей",
 }
 
 RESULT_NAMES = {
