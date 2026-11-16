@@ -3,7 +3,7 @@
 import json
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl,QByteArray
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -14,11 +14,13 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
-    QDialog
+    QDialog,
+    QMessageBox
 )
 
 from client.create_service_client_dialog import CreateServiceClientDialog
 from client.profile_grants_dialog import ProfileGrantsDialog
+from client.rotate_client_key_dialog import RotateClientKeyDialog
 
 
 SECTION_NAMES = {
@@ -43,9 +45,12 @@ class ServiceClientsWidget(QWidget):
         self.reply: QNetworkReply | None = None
         self.create_dialog: CreateServiceClientDialog | None = None
         self.grants_dialog: ProfileGrantsDialog | None = None
+        self.rotate_dialog: RotateClientKeyDialog | None = None
 
         self.network = QNetworkAccessManager(self)
+        self.status_network = QNetworkAccessManager(self)
         self.network.finished.connect(self.receive_clients)
+        self.status_network.finished.connect(self.receive_status)
 
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
@@ -66,8 +71,12 @@ class ServiceClientsWidget(QWidget):
 
         self.message = QLabel()
         self.create_button = QPushButton("Создать клиента")
-
+        self.status_button = QPushButton("Отключить клиента")
+        self.rotate_button = QPushButton("Перевыпустить ключ")
         self.grants_button = QPushButton("Доступ к профилям")
+
+        self.status_button.clicked.connect(self.change_status)
+        self.rotate_button.clicked.connect(self.open_rotate_dialog)
         self.grants_button.clicked.connect(self.open_grants_dialog)
         self.table.itemSelectionChanged.connect(self.update_buttons)
         self.table.currentCellChanged.connect(self.update_buttons)
@@ -90,6 +99,8 @@ class ServiceClientsWidget(QWidget):
         buttons.addWidget(self.refresh_button)
         buttons.addWidget(self.create_button)
         buttons.addWidget(self.grants_button)
+        buttons.addWidget(self.status_button)
+        buttons.addWidget(self.rotate_button)
         buttons.addStretch()
         buttons.addWidget(self.previous_button)
         buttons.addWidget(self.next_button)
@@ -102,15 +113,24 @@ class ServiceClientsWidget(QWidget):
         self.load(0)
 
     def update_buttons(self) -> None:
-        """Блокирует повторные запросы во время загрузки"""
+        """Обновляет доступность действий для выбранного клиента"""
         idle = self.reply is None and not self.stopped
-        self.grants_button.setEnabled(
-            idle and self.selected_client() is not None
-        )
-        self.create_button.setEnabled(idle)
+        client = self.selected_client()
+
         self.refresh_button.setEnabled(idle)
+        self.create_button.setEnabled(idle)
         self.previous_button.setEnabled(idle and self.offset > 0)
         self.next_button.setEnabled(idle and self.has_next)
+
+        selected = idle and client is not None
+        self.grants_button.setEnabled(selected)
+        self.status_button.setEnabled(selected)
+        self.rotate_button.setEnabled(selected)
+
+        if client is not None and not client["is_active"]:
+            self.status_button.setText("Включить клиента")
+        else:
+            self.status_button.setText("Отключить клиента")
 
     def load(self, offset: int) -> None:
         """Запрашивает страницу сервисных клиентов"""
@@ -290,6 +310,124 @@ class ServiceClientsWidget(QWidget):
         """Освобождает ссылку на закрытое окно разрешений."""
         self.grants_dialog = None
 
+
+    def change_status(self) -> None:
+        """Включает или отключает выбранного клиента"""
+        if self.reply is not None or self.stopped:
+            return
+
+        client = self.selected_client()
+        if client is None:
+            return
+
+        is_active = not client["is_active"]
+        action = "Включить" if is_active else "Отключить"
+
+        answer = QMessageBox.question(
+            self,
+            "Изменить статус клиента",
+            f"{action} выбранного сервисного клиента?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes or self.stopped:
+            return
+
+        request = QNetworkRequest(
+            QUrl(
+                f"{self.api_url}/service-clients/"
+                f"{client['id']}/status"
+            )
+        )
+        request.setTransferTimeout(10_000)
+        request.setHeader(
+            QNetworkRequest.KnownHeaders.ContentTypeHeader,
+            "application/json",
+        )
+        request.setRawHeader(
+            b"Authorization",
+            f"Bearer {self.token}".encode("utf-8"),
+        )
+
+        body = json.dumps({"is_active": is_active}).encode("utf-8")
+        self.message.setText("Изменение статуса клиента…")
+        self.reply = self.status_network.sendCustomRequest(
+            request,
+            QByteArray(b"PATCH"),
+            QByteArray(body),
+        )
+        self.update_buttons()
+
+    def receive_status(self, reply: QNetworkReply) -> None:
+        """Обновляет реестр после изменения статуса"""
+        self.reply = None
+        reload_page = False
+
+        try:
+            if self.stopped:
+                return
+
+            status_code = reply.attribute(
+                QNetworkRequest.Attribute.HttpStatusCodeAttribute
+            )
+            if (
+                status_code == 200
+                and reply.error() == QNetworkReply.NetworkError.NoError
+            ):
+                reload_page = True
+            else:
+                messages = {
+                    401: "Срок входа истёк. Войдите заново.",
+                    403: "Нет прав на изменение статуса.",
+                    404: "Сервисный клиент не найден.",
+                }
+                self.message.setText(
+                    messages.get(
+                        status_code,
+                        "Не получено подтверждение изменения. "
+                        "Обновите список для проверки статуса.",
+                    )
+                )
+        finally:
+            reply.deleteLater()
+            self.update_buttons()
+
+        if reload_page and not self.stopped:
+            self.load(self.offset)
+
+    def open_rotate_dialog(self) -> None:
+        """Открывает перевыпуск ключа выбранного клиента"""
+        if (
+            self.stopped
+            or self.reply is not None
+            or self.rotate_dialog is not None
+        ):
+            return
+
+        client = self.selected_client()
+        if client is None:
+            return
+
+        self.rotate_dialog = RotateClientKeyDialog(
+            api_url=self.api_url,
+            token=self.token,
+            client_id=client["id"],
+            client_name=client["name"],
+            parent=self,
+        )
+        self.rotate_dialog.finished.connect(self.finish_rotation)
+        self.rotate_dialog.open()
+
+    def finish_rotation(self, result: int) -> None:
+        """Обновляет реестр после перевыпуска ключа"""
+        self.rotate_dialog = None
+
+        if self.stopped:
+            return
+
+        if result == QDialog.DialogCode.Accepted:
+            self.load(self.offset)
+
     def stop(self) -> None:
         """Отменяет запрос и очищает данные при выходе"""
         self.stopped = True
@@ -301,6 +439,9 @@ class ServiceClientsWidget(QWidget):
 
         if self.grants_dialog is not None:
             self.grants_dialog.reject()
+
+        if self.rotate_dialog is not None:
+            self.rotate_dialog.reject()
 
         if self.reply is not None:
             self.reply.abort()
