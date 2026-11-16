@@ -7,7 +7,6 @@ from pathlib import Path
 from uuid import UUID
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
 from server.config import PROJECT_ROOT
 
 

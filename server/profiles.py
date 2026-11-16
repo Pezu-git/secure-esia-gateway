@@ -16,10 +16,10 @@ from server.models import ProfileEvent, SignerProfile, User
 from server.permissions import require_profile_import
 from server.profile_index import make_oid_index
 from server.storage_crypto import (
-    KEY_VERSION,
     decrypt_profile,
     encrypt_profile,
 )
+from server.key_registry import get_active_key_version
 
 
 router = APIRouter(prefix="/profiles", tags=["Профили"])
@@ -110,8 +110,18 @@ def import_profile(
     candidate_id = uuid4()
 
     try:
+        # Выбирать версию один раз на всю транзакцию импорта.
+        active_version = get_active_key_version(
+            session,
+            lock_selection=True,
+        )
+
         oid_index = make_oid_index(oid)
-        nonce, ciphertext = encrypt_profile(candidate_id, data)
+        nonce, ciphertext = encrypt_profile(
+            candidate_id,
+            data,
+            key_version=active_version,
+        )
     except (OSError, ValueError):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -124,7 +134,7 @@ def import_profile(
         .values(
             id=candidate_id,
             oid_index=oid_index,
-            key_version=KEY_VERSION,
+            key_version=active_version,
             nonce=nonce,
             ciphertext=ciphertext,
         )
@@ -167,7 +177,11 @@ def import_profile(
                     detail="Загрузка отклонена: в хранилище уже более новый профиль.",
                 )
 
-            nonce, ciphertext = encrypt_profile(profile.id, data)
+            nonce, ciphertext = encrypt_profile(
+                profile.id,
+                data,
+                key_version=active_version,
+            )
         except (OSError, ValueError, InvalidTag, KeyError, TypeError):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -176,7 +190,7 @@ def import_profile(
 
         profile.nonce = nonce
         profile.ciphertext = ciphertext
-        profile.key_version = KEY_VERSION
+        profile.key_version = active_version
         profile_id = profile.id
 
     session.add(
