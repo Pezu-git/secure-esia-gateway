@@ -13,6 +13,7 @@ from server.models import (
     ExchangeEvent,
     ServiceClientEvent,
     ProfileGrantEvent,
+    StorageKeyEvent
 )
 
 from server.auth import DatabaseSession
@@ -78,6 +79,17 @@ class ProfileGrantEventResponse(BaseModel):
     id: int
     client_id: UUID
     profile_id: UUID
+    actor_id: int
+    action: str
+    created_at: datetime
+
+class StorageKeyEventResponse(BaseModel):
+    """Событие управления ключом без секретного содержимого"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    key_version: str
     actor_id: int
     action: str
     created_at: datetime
@@ -172,6 +184,28 @@ def list_profile_grant_events(
         .order_by(
             ProfileGrantEvent.created_at.desc(),
             ProfileGrantEvent.id.desc(),
+        )
+        .offset(offset)
+        .limit(limit)
+    )
+
+    return list(session.scalars(statement).all())
+
+@router.get(
+    "/storage-keys",
+    response_model=list[StorageKeyEventResponse],
+)
+def list_storage_key_events(
+    session: DatabaseSession,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[StorageKeyEvent]:
+    """Возвращает историю административных операций с ключами"""
+    statement = (
+        select(StorageKeyEvent)
+        .order_by(
+            StorageKeyEvent.created_at.desc(),
+            StorageKeyEvent.id.desc(),
         )
         .offset(offset)
         .limit(limit)

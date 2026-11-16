@@ -1,16 +1,25 @@
 """Просмотр реестра ключей шифрования админом"""
 
+import os
+import secrets
 from datetime import datetime
 from typing import Annotated, Literal
-
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query,HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
-
 from server.auth import DatabaseSession
-from server.models import SignerProfile, StorageKey
 from server.permissions import require_security_admin
-from server.storage_crypto import KEY_VERSION, load_cipher
+from server.storage_crypto import (
+    KEY_VERSION,
+    load_cipher,
+    get_key_path
+)
+from server.models import (
+    SignerProfile,
+    StorageKey,
+    StorageKeyEvent,
+    User,
+)
 
 
 router = APIRouter(
@@ -51,6 +60,51 @@ def check_key_file(version: str) -> KeyFileStatus:
 
     return "available"
 
+def create_key_file(first_number: int) -> str:
+    """Создаёт новый файл ключа, не заменяя существующие файлы"""
+    # Ограниченное число попыток, если имеются незарегистрированные файлы.
+    last_number = min(first_number + 99, 999_999)
+
+    for number in range(first_number, last_number + 1):
+        version = f"storage-v{number}"
+        path = get_key_path(version)
+
+        path.parent.mkdir(
+            parents=True,
+            exist_ok=True,
+            mode=0o700,
+        )
+
+        try:
+            descriptor = os.open(
+                path,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600,
+            )
+        except FileExistsError:
+            # незарегистрированный файл нельзя перезаписывать.
+            continue
+
+        with os.fdopen(descriptor, "wb") as key_file:
+            key_file.write(secrets.token_bytes(32))
+            key_file.flush()
+            os.fsync(key_file.fileno())
+
+        # На Linux дополнительно сохраняется изменение каталога.
+        directory_descriptor = os.open(
+            path.parent,
+            os.O_RDONLY | os.O_DIRECTORY,
+        )
+        try:
+            os.fsync(directory_descriptor)
+        finally:
+            os.close(directory_descriptor)
+
+        return version
+
+    raise ValueError(
+        "Не удалось подобрать свободную версию ключа."
+    )
 
 @router.get("", response_model=list[StorageKeyResponse])
 def list_storage_keys(
@@ -103,3 +157,90 @@ def list_storage_keys(
         )
 
     return result
+
+@router.post(
+    "",
+    response_model=StorageKeyResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_storage_key(
+    session: DatabaseSession,
+    actor: Annotated[User, Depends(require_security_admin)],
+) -> StorageKeyResponse:
+    """Создаёт новую версию ключа без переключения шифрования."""
+    # Первоначальная запись используется для последовательного
+    # выполнения запросов создания ключей.
+    registry_anchor = session.scalar(
+        select(StorageKey)
+        .where(StorageKey.version == "storage-v1")
+        .with_for_update()
+    )
+
+    if registry_anchor is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Реестр ключей не инициализирован. "
+                "Выполните первоначальную регистрацию storage-v1."
+            ),
+        )
+
+    versions = session.scalars(
+        select(StorageKey.version)
+    ).all()
+
+    try:
+        numbers = []
+
+        for version in versions:
+            # Перед извлечением номера проверяем формат версии.
+            get_key_path(version)
+            numbers.append(int(version.removeprefix("storage-v")))
+
+        next_number = max(numbers) + 1
+
+        if next_number > 999_999:
+            raise ValueError("Достигнут предел номеров версий.")
+
+        version = create_key_file(next_number)
+
+    except (OSError, ValueError):
+        session.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Не удалось создать файл нового ключа. "
+                "Проверьте каталог ключей и состояние реестра."
+            ),
+        ) from None
+
+    key = StorageKey(
+        version=version,
+        created_by_id=actor.id,
+    )
+    session.add(key)
+
+    # Сначала создаём запись ключа для внешнего ключа события
+    session.flush()
+
+    session.add(
+        StorageKeyEvent(
+            key_version=version,
+            actor_id=actor.id,
+            action="key.created",
+        )
+    )
+
+    # Метаданные ключа и событие сохраняются одной транзакцией
+    session.commit()
+    session.refresh(key)
+
+    return StorageKeyResponse(
+        version=key.version,
+        created_by_id=key.created_by_id,
+        registered_at=key.registered_at,
+        used_for_new_profiles=False,
+        profile_count=0,
+        file_status=check_key_file(key.version),
+    )
