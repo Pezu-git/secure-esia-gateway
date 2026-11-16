@@ -293,3 +293,26 @@ class StorageKey(Base):
         DateTime(timezone=True),
         server_default=func.now(),
     )
+
+class StorageKeyEvent(Base):
+    """История административных операций с ключами"""
+
+    __tablename__ = "storage_key_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+    key_version: Mapped[str] = mapped_column(
+        ForeignKey("storage_keys.version", ondelete="RESTRICT"),
+        index=True,
+    )
+    actor_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    action: Mapped[str] = mapped_column(String(50))
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        index=True,
+    )
