@@ -7,9 +7,12 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from uuid import UUID
 
-from server.models import AuditEvent
-from server.models import ProfileEvent
-from server.models import ExchangeEvent
+from server.models import (
+    AuditEvent,
+    ProfileEvent,
+    ExchangeEvent,
+    ServiceClientEvent
+)
 
 from server.auth import DatabaseSession
 from server.permissions import require_audit_access
@@ -55,6 +58,15 @@ class ExchangeEventResponse(BaseModel):
     requested_sections: list[str]
     result: str
     http_status: int
+    created_at: datetime
+
+class ServiceClientEventResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    client_id: UUID
+    actor_id: int
+    action: str
     created_at: datetime
 
 @router.get("", response_model=list[AuditEventResponse])
@@ -108,3 +120,25 @@ def list_exchange_events(
         .limit(limit)
     )
     return list(session.scalars(statement).all())
+
+
+@router.get(
+    "/service-clients",
+    response_model=list[ServiceClientEventResponse],
+)
+def list_service_client_events(
+    session: DatabaseSession,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    statement = (
+        select(ServiceClientEvent)
+        .order_by(
+            ServiceClientEvent.created_at.desc(),
+            ServiceClientEvent.id.desc(),
+        )
+        .offset(offset)
+        .limit(limit)
+    )
+
+    return session.scalars(statement).all()
