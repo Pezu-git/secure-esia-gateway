@@ -10,7 +10,15 @@ from openpyxl.styles import Alignment, Font
 from openpyxl.utils.exceptions import IllegalCharacterError
 from openpyxl.utils import get_column_letter
 
-from PySide6.QtCore import QUrl, QIODevice, QSaveFile
+from PySide6.QtCore import (
+    QDateTime,
+    QIODevice,
+    QSaveFile,
+    QTimeZone,
+    QUrl,
+    QUrlQuery,
+    Qt
+)
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -23,7 +31,9 @@ from PySide6.QtWidgets import (
     QWidget,
     QComboBox,
     QFileDialog,
-    QMessageBox
+    QMessageBox,
+    QCheckBox,
+    QDateTimeEdit,
 )
 
 
@@ -157,6 +167,13 @@ class AuditWidget(QWidget):
         self.token = token
         self.offset = 0
         self.requested_offset = 0
+        # Выбранный период запросов
+        self.applied_period: dict[str, str] = {}
+        # Параметры выполняемого запр.
+        self.requested_period: dict[str, str] = {}
+        # Период успешно загруженной страницы. для экспорта
+        self.loaded_period: dict[str, str] = {}
+
         self.has_next = False
         self.stopped = False
         self.reply: QNetworkReply | None = None
@@ -215,6 +232,49 @@ class AuditWidget(QWidget):
             lambda: self.load(self.offset + self.PAGE_SIZE)
         )
 
+        # Период.
+        self.period_enabled = QCheckBox("Ограничить период, UTC")
+        self.period_start = QDateTimeEdit()
+        self.period_end = QDateTimeEdit()
+
+        for editor in (self.period_start, self.period_end):
+            editor.setTimeZone(QTimeZone(b"UTC"))
+            editor.setDisplayFormat("dd.MM.yyyy HH:mm:ss")
+            editor.setCalendarPopup(True)
+            editor.setKeyboardTracking(False)
+
+        now = QDateTime.currentDateTimeUtc()
+        now = now.addMSecs(-now.time().msec())
+
+        self.period_start.setDateTime(now.addDays(-1))
+        self.period_end.setDateTime(now)
+
+        self.apply_period_button = QPushButton("Применить")
+        self.reset_period_button = QPushButton("Сбросить")
+
+        self.apply_period_button.clicked.connect(self.apply_period)
+        self.reset_period_button.clicked.connect(self.reset_period)
+        self.period_enabled.toggled.connect(self.update_buttons)
+
+        period_controls = QHBoxLayout()
+        period_controls.addWidget(self.period_enabled)
+        period_controls.addWidget(QLabel("С:"))
+        period_controls.addWidget(self.period_start)
+        period_controls.addWidget(QLabel("До, не включая:"))
+        period_controls.addWidget(self.period_end)
+        period_controls.addWidget(self.apply_period_button)
+        period_controls.addWidget(self.reset_period_button)
+
+        self.period_status = QLabel("Период не ограничен.")
+        self.period_status.setTextFormat(Qt.TextFormat.PlainText)
+        self.period_status.setWordWrap(True)
+
+        period_hint = QLabel(
+            "Изменения полей вступают в силу после нажатия «Применить». "
+            "Все границы указаны в UTC."
+        )
+        period_hint.setWordWrap(True)
+
         buttons = QHBoxLayout()
         buttons.addWidget(self.refresh_button)
         buttons.addWidget(self.export_button)
@@ -224,6 +284,11 @@ class AuditWidget(QWidget):
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.journal_kind)
+        # период
+        layout.addLayout(period_controls)
+        layout.addWidget(period_hint)
+        layout.addWidget(self.period_status)
+
         layout.addWidget(self.table)
         layout.addWidget(self.message)
         layout.addLayout(buttons)
@@ -241,28 +306,52 @@ class AuditWidget(QWidget):
         self.previous_button.setEnabled(idle and self.offset > 0)
         self.next_button.setEnabled(idle and self.has_next)
 
+        self.period_enabled.setEnabled(idle)
+        self.apply_period_button.setEnabled(idle)
+        self.reset_period_button.setEnabled(idle)
+        edit_period = idle and self.period_enabled.isChecked()
+        self.period_start.setEnabled(edit_period)
+        self.period_end.setEnabled(edit_period)
+
     def load(self, offset: int) -> None:
-        """Запрашивает страницу и дополнительную запись для навигации"""
+        """Загружает страницу с периодом"""
         if self.reply is not None or self.stopped:
             return
 
         self.requested_offset = offset
+        self.requested_period = dict(self.applied_period)
+        self.has_next = False
 
         path = JOURNAL_PATHS[self.journal_kind.currentData()]
+        url = QUrl(f"{self.api_url}{path}")
 
-        request = QNetworkRequest(
-            QUrl(
-                f"{self.api_url}{path}"
-                f"?offset={offset}&limit={self.PAGE_SIZE + 1}"
-            )
-        )
+        query = QUrlQuery()
+        query.addQueryItem("offset", str(offset))
+        query.addQueryItem("limit", str(self.PAGE_SIZE + 1))
+
+        for name, value in self.requested_period.items():
+            query.addQueryItem(name, value)
+
+        url.setQuery(query)
+
+        request = QNetworkRequest(url)
         request.setTransferTimeout(10_000)
         request.setRawHeader(
             b"Authorization",
             f"Bearer {self.token}".encode("utf-8"),
         )
 
+        if self.requested_period:
+            self.period_status.setText(
+                "Период запроса: "
+                f"{self.requested_period['start_at']} включительно — "
+                f"{self.requested_period['end_at']} не включая."
+            )
+        else:
+            self.period_status.setText("Период не ограничен.")
+
         self.table.setRowCount(0)
+        self.loaded_period = {}
         self.message.setText("Загрузка журнала…")
         self.reply = self.network.get(request)
         self.update_buttons()
@@ -324,6 +413,7 @@ class AuditWidget(QWidget):
                     )
 
             self.offset = self.requested_offset
+            self.loaded_period = dict(self.requested_period)
             self.has_next = len(events) > self.PAGE_SIZE
             self.table.resizeColumnsToContents()
 
@@ -347,6 +437,7 @@ class AuditWidget(QWidget):
 
         page_number = self.offset // self.PAGE_SIZE + 1
         journal_code = self.journal_kind.currentData()
+        export_period = dict(self.loaded_period)
         suggested_name = f"audit_{journal_code}_page_{page_number}.xlsx"
 
         filename, _ = QFileDialog.getSaveFileName(
@@ -426,6 +517,14 @@ class AuditWidget(QWidget):
                 "Область выгрузки",
                 "Только текущая страница журнала, показанная в приложении.",
             ])
+            info_sheet.append([
+                "Начало, UTC, включительно",
+                export_period.get("start_at", "Не ограничено"),
+            ])
+            info_sheet.append([
+                "Конец, UTC, не включая",
+                export_period.get("end_at", "Не ограничено"),
+            ])
             info_sheet.column_dimensions["A"].width = 26
             info_sheet.column_dimensions["B"].width = 70
             info_sheet["A1"].font = Font(bold=True)
@@ -460,6 +559,53 @@ class AuditWidget(QWidget):
             return
 
         self.message.setText(f"Отчёт сохранён: {path}")
+
+    def apply_period(self) -> None:
+        """Применяет введенный период и открывает 1-ю страницу"""
+        if self.stopped or self.reply is not None:
+            return
+
+        period = {}
+
+        if self.period_enabled.isChecked():
+            for editor in (self.period_start, self.period_end):
+                editor.interpretText()
+
+                if not editor.hasAcceptableInput():
+                    self.message.setText(
+                        "Введите корректные дату и время."
+                    )
+                    return
+
+            start = self.period_start.dateTime().toUTC()
+            end = self.period_end.dateTime().toUTC()
+
+            if (
+                not start.isValid()
+                or not end.isValid()
+                or start.toMSecsSinceEpoch() >= end.toMSecsSinceEpoch()
+            ):
+                self.message.setText(
+                    "Начало периода должно быть раньше конца."
+                )
+                return
+
+            period = {
+                "start_at": start.toString(Qt.DateFormat.ISODate),
+                "end_at": end.toString(Qt.DateFormat.ISODate),
+            }
+
+        self.applied_period = period
+        self.load(0)
+
+    def reset_period(self) -> None:
+        """Снимает ограничение периода"""
+        if self.stopped or self.reply is not None:
+            return
+
+        self.period_enabled.setChecked(False)
+        self.applied_period = {}
+        self.load(0)
 
     def stop(self) -> None:
         """Отменяет загрузку и очищает данные при выходе."""
