@@ -18,6 +18,7 @@ from server.models import (
 
 from server.auth import DatabaseSession
 from server.permissions import require_audit_access
+from server.audit_filters import AuditPeriodDependency,build_audit_query
 
 
 router = APIRouter(
@@ -97,17 +98,16 @@ class StorageKeyEventResponse(BaseModel):
 @router.get("", response_model=list[AuditEventResponse])
 def list_audit_events(
     session: DatabaseSession,
+    period: AuditPeriodDependency,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[AuditEvent]:
-    """Возвращает страницу событий, начиная с последних."""
-    statement = (
-        select(AuditEvent)
-        .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
-        .offset(offset)
-        .limit(limit)
+    """Возвращает действия с пользователями за выбранный период"""
+    statement = build_audit_query(
+        AuditEvent, period, offset, limit
     )
     return list(session.scalars(statement).all())
+
 
 @router.get(
     "/profiles",
@@ -115,15 +115,13 @@ def list_audit_events(
 )
 def list_profile_events(
     session: DatabaseSession,
+    period: AuditPeriodDependency,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[ProfileEvent]:
-    """Возвращает страницу событий загрузки и просмотра профилей."""
-    statement = (
-        select(ProfileEvent)
-        .order_by(ProfileEvent.created_at.desc(), ProfileEvent.id.desc())
-        .offset(offset)
-        .limit(limit)
+    """Возвращает операции с профилями за выбранный период."""
+    statement = build_audit_query(
+        ProfileEvent, period, offset, limit
     )
     return list(session.scalars(statement).all())
 
@@ -134,15 +132,13 @@ def list_profile_events(
 )
 def list_exchange_events(
     session: DatabaseSession,
+    period: AuditPeriodDependency,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[ExchangeEvent]:
-    """Возвращает страницу журнала обмена с сервисными клиентами"""
-    statement = (
-        select(ExchangeEvent)
-        .order_by(ExchangeEvent.created_at.desc(), ExchangeEvent.id.desc())
-        .offset(offset)
-        .limit(limit)
+    """Возвращает обращения сервисных клиентов за выбранный период"""
+    statement = build_audit_query(
+        ExchangeEvent, period, offset, limit
     )
     return list(session.scalars(statement).all())
 
@@ -153,20 +149,15 @@ def list_exchange_events(
 )
 def list_service_client_events(
     session: DatabaseSession,
-    offset: int = Query(default=0, ge=0),
-    limit: int = Query(default=50, ge=1, le=100),
-):
-    statement = (
-        select(ServiceClientEvent)
-        .order_by(
-            ServiceClientEvent.created_at.desc(),
-            ServiceClientEvent.id.desc(),
-        )
-        .offset(offset)
-        .limit(limit)
+    period: AuditPeriodDependency,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[ServiceClientEvent]:
+    """Возвращает управление клиентами за выбранный период"""
+    statement = build_audit_query(
+        ServiceClientEvent, period, offset, limit
     )
-
-    return session.scalars(statement).all()
+    return list(session.scalars(statement).all())
 
 
 @router.get(
@@ -175,21 +166,16 @@ def list_service_client_events(
 )
 def list_profile_grant_events(
     session: DatabaseSession,
+    period: AuditPeriodDependency,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[ProfileGrantEvent]:
-    """Возвращает историю изменений доступа к профилям"""
-    statement = (
-        select(ProfileGrantEvent)
-        .order_by(
-            ProfileGrantEvent.created_at.desc(),
-            ProfileGrantEvent.id.desc(),
-        )
-        .offset(offset)
-        .limit(limit)
+    """Возвращает изменения разрешений за выбранный период"""
+    statement = build_audit_query(
+        ProfileGrantEvent, period, offset, limit
     )
-
     return list(session.scalars(statement).all())
+
 
 @router.get(
     "/storage-keys",
@@ -197,18 +183,12 @@ def list_profile_grant_events(
 )
 def list_storage_key_events(
     session: DatabaseSession,
+    period: AuditPeriodDependency,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[StorageKeyEvent]:
-    """Возвращает историю административных операций с ключами"""
-    statement = (
-        select(StorageKeyEvent)
-        .order_by(
-            StorageKeyEvent.created_at.desc(),
-            StorageKeyEvent.id.desc(),
-        )
-        .offset(offset)
-        .limit(limit)
+    """Возвращает операции с ключами за выбранный период"""
+    statement = build_audit_query(
+        StorageKeyEvent, period, offset, limit
     )
-
     return list(session.scalars(statement).all())
