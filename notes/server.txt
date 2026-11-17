@@ -11,3 +11,57 @@ RETURNING возвращает значение только при фактич
 Изменение разрешения и событие сохраняются одним commit()
 
 ## Регистрация ключа python -m server.register_storage_key
+
+## TLS
+```bash
+openssl req -x509 -newkey rsa:3072 -sha256 -days 3650 \
+  -noenc \
+  -keyout runtime/tls/ca.key \
+  -out runtime/tls/ca.crt \
+  -subj "/CN=Secure Gateway Demo CA" \
+  -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign"
+```
+
+### Серверный ключ и запрос
+```bash
+openssl req -new -newkey rsa:3072 -sha256 \
+  -noenc \
+  -keyout runtime/tls/server.key \
+  -out runtime/tls/server.csr \
+  -subj "/CN=localhost"
+```
+
+### Файл расширений
+```bash
+cat > runtime/tls/server.ext <<'EOF'
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:localhost,IP:127.0.0.1
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid,issuer
+EOF
+```
+
+### Подпись
+```bash
+openssl x509 -req \
+  -in runtime/tls/server.csr \
+  -CA runtime/tls/ca.crt \
+  -CAkey runtime/tls/ca.key \
+  -CAcreateserial \
+  -out runtime/tls/server.crt \
+  -days 365 \
+  -sha256 \
+  -extfile runtime/tls/server.ext
+```
+
+### Проверка
+```bash
+openssl verify \
+  -CAfile runtime/tls/ca.crt \
+  -purpose sslserver \
+  -verify_ip 127.0.0.1 \
+  runtime/tls/server.crt
+```

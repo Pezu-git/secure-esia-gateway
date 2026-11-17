@@ -6,3 +6,12 @@ py -m venv .venv
 .\.venv\Scripts\python.exe -m pip freeze > requirements-client.txt
 
 ### https://doc.qt.io/qtforpython-6/gettingstarted.html#getting-started
+
+## TLS ( Doc https://doc.qt.io/qtforpython-6/PySide6/QtNetwork/QSslConfiguration.html?utm_source=chatgpt.com )
+
+New-Item -ItemType Directory -Force .\runtime\certs
+
+scp -P 2222 "LINUX_USER@127.0.0.1:projects/secure-esia-gateway/runtime/tls/ca.crt" ".\runtime\certs\gateway-ca.crt"
+
+### Проверить с винды (без проверки отзыва!
+curl.exe --ssl-revoke-best-effort --cacert ".\runtime\certs\gateway-ca.crt" "https://127.0.0.1:8443/health")
