@@ -183,7 +183,12 @@ def update_user_status(
             detail="Недостаточно прав для изменения статуса.",
         )
 
-    user = session.get(User, user_id)
+    user = session.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -208,6 +213,7 @@ def update_user_status(
             )
         )
         user.is_active = data.is_active
+        user.token_version += 1
 
     session.commit()
     session.refresh(user)

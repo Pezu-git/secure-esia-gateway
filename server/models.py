@@ -32,6 +32,12 @@ class User(Base):
     # хеш пароля.
     password_hash: Mapped[str] = mapped_column(String(255))
 
+    # Увеличение версии отзывает ранее выданные пользовательские токены.
+    token_version: Mapped[int] = mapped_column(
+        default=0,
+        server_default="0",
+    )
+
     role_id: Mapped[int] = mapped_column(
         ForeignKey("roles.id", ondelete="RESTRICT"),
         index=True,
