@@ -31,6 +31,7 @@ ACTION_NAMES = {
     "user.created": "Создание пользователя",
     "user.blocked": "Блокировка пользователя",
     "user.unblocked": "Разблокировка пользователя",
+    "user.password_changed": "Смена собственного пароля",
 
     "profile.created": "Загрузка нового профиля",
     "profile.updated": "Обновление профиля",

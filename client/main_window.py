@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QTabWidget,
     QVBoxLayout,
     QWidget,
+    QDialog,
 )
 
 from client.audit_widget import AuditWidget
@@ -18,6 +19,7 @@ from client.users_widget import UsersWidget
 from client.profiles_widget import ProfilesWidget
 from client.service_clients_widget import ServiceClientsWidget
 from client.storage_keys_widget import StorageKeysWidget
+from client.change_password_dialog import ChangePasswordDialog
 
 
 class MainWindow(QMainWindow):
@@ -33,7 +35,6 @@ class MainWindow(QMainWindow):
     ) -> None:
         super().__init__()
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-
         self.api_url = api_url
         self.access_token = access_token
         self.users_widget: UsersWidget | None = None
@@ -41,6 +42,11 @@ class MainWindow(QMainWindow):
         self.profiles_widget: ProfilesWidget | None = None
         self.service_clients_widget: ServiceClientsWidget | None = None
         self.storage_keys_widget: StorageKeysWidget | None = None
+        self.password_dialog: ChangePasswordDialog | None = None
+        self.closing = False
+        self.session_end_message = (
+            "Сеанс завершён. Введите учётные данные."
+        )
 
         self.setWindowTitle("Защищённое хранилище")
         self.resize(1000, 600)
@@ -70,6 +76,11 @@ class MainWindow(QMainWindow):
             )
             profile_layout.addRow(title, label)
 
+        change_password_button = QPushButton("Изменить пароль")
+        change_password_button.clicked.connect(
+            self.open_change_password_dialog
+        )
+        profile_layout.addRow(change_password_button)
         self.tabs.addTab(profile_page, "Личный кабинет")
 
         if role_code == "security_admin":
@@ -124,8 +135,43 @@ class MainWindow(QMainWindow):
         logout_button.clicked.connect(self.close)
         layout.addWidget(logout_button)
 
+    def open_change_password_dialog(self) -> None:
+        """Открывает смену пароля текущего пользователя."""
+        if self.closing or self.password_dialog is not None:
+            return
+
+        self.password_dialog = ChangePasswordDialog(
+            api_url=self.api_url,
+            token=self.access_token,
+            parent=self,
+        )
+        self.password_dialog.finished.connect(
+            self.finish_password_change
+        )
+        self.password_dialog.open()
+
+    def finish_password_change(self, result: int) -> None:
+        """Завершает сеанс при необходимости повторного входа"""
+        dialog = self.password_dialog
+        self.password_dialog = None
+
+        if self.closing:
+            return
+
+        if result == QDialog.DialogCode.Accepted:
+            if dialog is not None and dialog.completion_message:
+                self.session_end_message = dialog.completion_message
+
+            self.close()
+
     def closeEvent(self, event: QCloseEvent) -> None:
         """Останавливает запросы и возвращает окно входа."""
+
+        self.closing = True
+
+        if self.password_dialog is not None:
+            self.password_dialog.reject()
+
         if self.users_widget is not None:
             self.users_widget.stop()
 

@@ -187,10 +187,15 @@ class LoginWindow(QWidget):
         self.hide()
 
     def return_to_login(self) -> None:
-        """Возвращает форму входа после завершения сеанса."""
+        """Возвращает форму входа с причиной завершения сеанса"""
+        message = "Сеанс завершён. Введите учётные данные."
+
+        if self.main_window is not None:
+            message = self.main_window.session_end_message
+
         self.access_token = ""
         self.password.clear()
-        self.message.setText("Сеанс завершён. Введите учётные данные.")
+        self.message.setText(message)
         self.show()
         self.raise_()
         self.activateWindow()
