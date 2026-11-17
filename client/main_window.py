@@ -22,6 +22,7 @@ from client.service_clients_widget import ServiceClientsWidget
 from client.storage_keys_widget import StorageKeysWidget
 from client.change_password_dialog import ChangePasswordDialog
 from client.help_dialog import HelpDialog
+from client.monitoring_widget import MonitoringWidget
 
 
 class MainWindow(QMainWindow):
@@ -51,6 +52,7 @@ class MainWindow(QMainWindow):
         )
         self.role_code = profile["role"]
         self.help_dialog: HelpDialog | None = None
+        self.monitoring_widget: MonitoringWidget | None = None
 
         self.setWindowTitle("Защищённое хранилище")
         self.resize(1000, 600)
@@ -133,6 +135,17 @@ class MainWindow(QMainWindow):
                 parent=self,
             )
             self.tabs.addTab(self.audit_widget, "Журнал аудита")
+
+        if role_code == "security_admin":
+            self.monitoring_widget = MonitoringWidget(
+                api_url=api_url,
+                token=access_token,
+                parent=self,
+            )
+            self.tabs.addTab(
+                self.monitoring_widget,
+                "Мониторинг",
+            )
 
 
         logout_button = QPushButton("Выйти из учётной записи")
@@ -222,6 +235,7 @@ class MainWindow(QMainWindow):
                 self.storage_keys_widget,
                 self.profiles_widget,
                 self.audit_widget,
+                self.monitoring_widget,
             )
             if widget is not None
         )
@@ -318,6 +332,9 @@ class MainWindow(QMainWindow):
 
         if self.storage_keys_widget is not None:
             self.storage_keys_widget.stop()
+
+        if self.monitoring_widget is not None:
+            self.monitoring_widget.stop()
 
         self.access_token = ""
         self.session_ended.emit()
