@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
     QDialog,
+    QMessageBox
 )
 
 from client.audit_widget import AuditWidget
@@ -20,6 +21,7 @@ from client.profiles_widget import ProfilesWidget
 from client.service_clients_widget import ServiceClientsWidget
 from client.storage_keys_widget import StorageKeysWidget
 from client.change_password_dialog import ChangePasswordDialog
+from client.help_dialog import HelpDialog
 
 
 class MainWindow(QMainWindow):
@@ -47,6 +49,8 @@ class MainWindow(QMainWindow):
         self.session_end_message = (
             "Сеанс завершён. Введите учётные данные."
         )
+        self.role_code = profile["role"]
+        self.help_dialog: HelpDialog | None = None
 
         self.setWindowTitle("Защищённое хранилище")
         self.resize(1000, 600)
@@ -134,6 +138,9 @@ class MainWindow(QMainWindow):
         logout_button = QPushButton("Выйти из учётной записи")
         logout_button.clicked.connect(self.close)
         layout.addWidget(logout_button)
+        self.create_menus()
+        self.tabs.currentChanged.connect(self.update_menu_actions)
+        self.update_menu_actions()
 
     def open_change_password_dialog(self) -> None:
         """Открывает смену пароля текущего пользователя."""
@@ -164,10 +171,135 @@ class MainWindow(QMainWindow):
 
             self.close()
 
+    def create_menus(self) -> None:
+        """Создаёт меню управления и вызов справки"""
+        management = self.menuBar().addMenu("Управление")
+
+        account_action = management.addAction("Личный кабинет")
+        account_action.triggered.connect(
+            lambda: self.tabs.setCurrentIndex(0)
+        )
+
+        self.refresh_action = management.addAction(
+            "Обновить текущий раздел"
+        )
+        self.refresh_action.setShortcut("F5")
+        self.refresh_action.triggered.connect(
+            self.refresh_current_section
+        )
+
+        password_action = management.addAction("Изменить пароль")
+        password_action.triggered.connect(
+            self.open_change_password_dialog
+        )
+
+        connection_action = management.addAction(
+            "Сведения о подключении"
+        )
+        connection_action.triggered.connect(
+            self.show_connection_info
+        )
+
+        management.addSeparator()
+
+        logout_action = management.addAction(
+            "Выйти из учётной записи"
+        )
+        logout_action.triggered.connect(self.close)
+
+        help_menu = self.menuBar().addMenu("Справка")
+        help_action = help_menu.addAction("Справка по системе")
+        help_action.setShortcut("F1")
+        help_action.triggered.connect(self.open_help)
+
+    def refreshable_widgets(self) -> tuple:
+        """Возвращает доступные текущей роли разделы с загрузкой данных"""
+        return tuple(
+            widget
+            for widget in (
+                self.users_widget,
+                self.service_clients_widget,
+                self.storage_keys_widget,
+                self.profiles_widget,
+                self.audit_widget,
+            )
+            if widget is not None
+        )
+
+    def update_menu_actions(self) -> None:
+        """Разрешает обновление только для разделов с данными"""
+        current = self.tabs.currentWidget()
+
+        self.refresh_action.setEnabled(
+            not self.closing
+            and current in self.refreshable_widgets()
+        )
+
+    def refresh_current_section(self) -> None:
+        """Обновляет текущий раздел с первой страницы"""
+        if self.closing:
+            return
+
+        widget = self.tabs.currentWidget()
+
+        if widget not in self.refreshable_widgets():
+            return
+
+        if widget.reply is not None:
+            self.statusBar().showMessage(
+                "Дождитесь завершения текущего запроса.",
+                4000,
+            )
+            return
+
+        widget.load(0)
+
+    def show_connection_info(self) -> None:
+        """Показывает параметры подключения без токена доступа"""
+        if self.closing:
+            return
+
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Сведения о подключении")
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setIcon(QMessageBox.Icon.Information)
+        dialog.setText(
+            f"Адрес API: {self.api_url}\n"
+            f"Роль: {ROLE_NAMES.get(self.role_code, self.role_code)}\n\n"
+            "Это параметры текущего сеанса. "
+            "Доступность сервера проверяется при выполнении запросов."
+        )
+        dialog.setStandardButtons(QMessageBox.StandardButton.Ok)
+        dialog.exec()
+
+    def open_help(self) -> None:
+        """Открывает единственный экземпляр окна справки"""
+        if self.closing:
+            return
+
+        if self.help_dialog is not None:
+            self.help_dialog.raise_()
+            self.help_dialog.activateWindow()
+            return
+
+        self.help_dialog = HelpDialog(
+            role_code=self.role_code,
+            parent=self,
+        )
+        self.help_dialog.finished.connect(self.finish_help)
+        self.help_dialog.open()
+
+    def finish_help(self, result: int) -> None:
+        """Освобождает ссылку на закрытое окно справки"""
+        self.help_dialog = None
+
     def closeEvent(self, event: QCloseEvent) -> None:
         """Останавливает запросы и возвращает окно входа."""
 
         self.closing = True
+
+        if self.help_dialog is not None:
+            self.help_dialog.reject()
 
         if self.password_dialog is not None:
             self.password_dialog.reject()
