@@ -13,9 +13,11 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QWidget,
+    QMessageBox,
 )
 
 from client.main_window import MainWindow
+from client.tls_config import configure_tls
 
 
 class LoginWindow(QWidget):
@@ -31,7 +33,7 @@ class LoginWindow(QWidget):
         self.main_window: MainWindow | None = None
         self.api_url = ""
 
-        self.address = QLineEdit("http://127.0.0.1:8000")
+        self.address = QLineEdit("https://127.0.0.1:8443")
         self.username = QLineEdit()
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
@@ -59,13 +61,13 @@ class LoginWindow(QWidget):
         url = QUrl(self.address.text().strip())
         if (
             not url.isValid()
-            or url.scheme() not in {"http", "https"}
+            or url.scheme() != "https"
             or not url.host()
             or url.hasQuery()
             or url.hasFragment()
             or url.userInfo()
         ):
-            self.message.setText("Укажите корректный адрес HTTP или HTTPS.")
+            self.message.setText("Укажите корректный HTTPS-адрес API.")
             return
 
         if not self.username.text().strip() or not self.password.text():
@@ -106,10 +108,21 @@ class LoginWindow(QWidget):
                 status_code = reply.attribute(
                     QNetworkRequest.Attribute.HttpStatusCodeAttribute
                 )
-                if status_code == 401:
-                    message = "Вход не выполнен. Проверьте логин и пароль."
+                if reply.error() == QNetworkReply.NetworkError.SslHandshakeFailedError:
+                    message = (
+                        "Не удалось проверить HTTPS-соединение. "
+                        "Проверьте сертификат центра, адрес сервера "
+                        "и дату на обеих машинах. "
+                        f"Описание: {reply.errorString()}"
+                    )
+                elif status_code == 401:
+                    message = (
+                        "Вход не выполнен. Проверьте логин и пароль."
+                    )
                 else:
-                    message = f"Ошибка обращения к API: {reply.errorString()}"
+                    message = (
+                        f"Ошибка обращения к API: {reply.errorString()}"
+                    )
 
                 self.message.setText(message)
                 self.access_token = ""
@@ -202,8 +215,19 @@ class LoginWindow(QWidget):
 
 
 def main() -> None:
-    """Запускает графическое приложение."""
+    """Настраивает TLS и запускает прил-е"""
     application = QApplication(sys.argv)
+
+    try:
+        configure_tls()
+    except (RuntimeError, ValueError):
+        QMessageBox.critical(
+            None,
+            "Ошибка настройки HTTPS",
+            str(sys.exc_info()[1]),
+        )
+        sys.exit(1)
+
     window = LoginWindow()
     window.show()
     sys.exit(application.exec())
