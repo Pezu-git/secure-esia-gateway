@@ -177,6 +177,7 @@ class AuditWidget(QWidget):
         self.has_next = False
         self.stopped = False
         self.reply: QNetworkReply | None = None
+        self.export_request: tuple[str, str, dict[str, str]] | None = None
 
         self.network = QNetworkAccessManager(self)
         self.network.finished.connect(self.receive_events)
@@ -217,6 +218,8 @@ class AuditWidget(QWidget):
         self.message = QLabel()
         self.refresh_button = QPushButton("Обновить")
         self.export_button = QPushButton("Экспорт страницы в Excel")
+        self.export_period_button = QPushButton("Экспорт периода в Excel")
+        self.export_period_button.clicked.connect(self.export_period)
         self.previous_button = QPushButton("Назад")
         self.next_button = QPushButton("Далее")
         self.journal_kind.currentIndexChanged.connect(
@@ -278,6 +281,7 @@ class AuditWidget(QWidget):
         buttons = QHBoxLayout()
         buttons.addWidget(self.refresh_button)
         buttons.addWidget(self.export_button)
+        buttons.addWidget(self.export_period_button)
         buttons.addStretch()
         buttons.addWidget(self.previous_button)
         buttons.addWidget(self.next_button)
@@ -298,6 +302,9 @@ class AuditWidget(QWidget):
     def update_buttons(self) -> None:
         """Обновляет доступность кнопок загрузки."""
         idle = self.reply is None and not self.stopped
+        self.export_period_button.setEnabled(
+            idle and bool(self.applied_period)
+        )
         self.export_button.setEnabled(
             idle and self.table.rowCount() > 0
         )
@@ -358,6 +365,9 @@ class AuditWidget(QWidget):
 
     def receive_events(self, reply: QNetworkReply) -> None:
         """Загружает события выбранного журнала"""
+        if self.export_request is not None:
+            self.receive_period_export(reply)
+            return
         self.reply = None
 
         try:
@@ -428,116 +438,127 @@ class AuditWidget(QWidget):
             self.update_buttons()
 
     def export_page(self) -> None:
-        """Сохраняет показанную страницу журнала в Excel"""
-        if self.reply is not None or self.stopped:
-            return
-
-        if self.table.rowCount() == 0:
+        """Сохраняет показанную страницу журнала"""
+        if self.reply is not None or self.stopped or not self.table.rowCount():
             return
 
         page_number = self.offset // self.PAGE_SIZE + 1
         journal_code = self.journal_kind.currentData()
-        export_period = dict(self.loaded_period)
-        suggested_name = f"audit_{journal_code}_page_{page_number}.xlsx"
+        columns = JOURNAL_COLUMNS[journal_code]
+        headers = [title for _, title in columns]
 
+        rows = []
+        for row in range(self.table.rowCount()):
+            values = []
+            for column in range(len(headers)):
+                item = self.table.item(row, column)
+                values.append(item.text() if item is not None else "")
+            rows.append(values)
+
+        self.save_audit_workbook(
+            suggested_name=f"audit_{journal_code}_page_{page_number}.xlsx",
+            headers=headers,
+            rows=rows,
+            metadata=[
+                ("Журнал", self.journal_kind.currentText()),
+                ("Номер страницы", page_number),
+                ("Количество событий", len(rows)),
+                ("Область выгрузки", "Текущая страница журнала"),
+                (
+                    "Начало, UTC, включительно",
+                    self.loaded_period.get("start_at", "Не ограничено"),
+                ),
+                (
+                    "Конец, UTC, не включая",
+                    self.loaded_period.get("end_at", "Не ограничено"),
+                ),
+                ("Часовой пояс событий", "UTC"),
+            ],
+        )
+
+    def save_audit_workbook(
+            self,
+            *,
+            suggested_name: str,
+            headers: list[str],
+            rows: list[list[str]],
+            metadata: list[tuple[str, str | int]],
+    ) -> None:
+        """Записывает страницу или полную выгрузку в Excel"""
         filename, _ = QFileDialog.getSaveFileName(
             self,
-            "Сохранить страницу журнала",
+            "Сохранить журнал",
             suggested_name,
             "Книга Excel (*.xlsx)",
             options=QFileDialog.Option.DontConfirmOverwrite,
         )
-        if not filename:
+        if not filename or self.stopped:
+            self.message.setText("Сохранение отменено.")
             return
 
         path = Path(filename)
         if path.suffix.lower() != ".xlsx":
             path = Path(str(path) + ".xlsx")
 
-        if path.exists():
-            answer = QMessageBox.question(
-                self,
-                "Заменить файл",
-                f"Файл {path.name} уже существует. Заменить его?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
+        try:
+            if path.exists():
+                answer = QMessageBox.question(
+                    self,
+                    "Заменить файл",
+                    f"Заменить существующий файл?\n{path.name}",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    self.message.setText("Сохранение отменено.")
+                    return
+
+            if self.stopped:
                 return
 
-        if self.stopped:
-            return
-
-        try:
             workbook = Workbook()
-            events_sheet = workbook.active
-            events_sheet.title = "События"
+            try:
+                sheet = workbook.active
+                sheet.title = "События"
+                sheet.append(headers)
 
-            # Все значения таблицы сохраняем как текст,
-            # включая строки, начинающиеся со знака равенства
-            for column in range(self.table.columnCount()):
-                header = self.table.horizontalHeaderItem(column)
-                cell = events_sheet.cell(
-                    row=1,
-                    column=column + 1,
-                    value=header.text() if header is not None else "",
-                )
-                cell.data_type = "s"
-                cell.font = Font(bold=True)
+                for cell in sheet[1]:
+                    cell.font = Font(bold=True)
 
-            for row in range(self.table.rowCount()):
-                for column in range(self.table.columnCount()):
-                    item = self.table.item(row, column)
-                    cell = events_sheet.cell(
-                        row=row + 2,
-                        column=column + 1,
-                        value=item.text() if item is not None else "",
-                    )
-                    cell.data_type = "s"
+                # Явный тип строки сохраняет значения Excel как текст.
+                for row_number, values in enumerate(rows, start=2):
+                    for column, value in enumerate(values, start=1):
+                        cell = sheet.cell(row_number, column, value)
+                        cell.data_type = "s"
 
-            events_sheet.freeze_panes = "A2"
-            events_sheet.auto_filter.ref = events_sheet.dimensions
+                sheet.freeze_panes = "A2"
+                sheet.auto_filter.ref = sheet.dimensions
+                widths = [12, 24] + [42] * (len(headers) - 2)
+                for column, width in enumerate(widths, start=1):
+                    sheet.column_dimensions[get_column_letter(column)].width = width
 
-            widths = [12, 24] + [42] * (self.table.columnCount() - 2)
-            for column_number, width in enumerate(widths, start=1):
-                column_letter = get_column_letter(column_number)
-                events_sheet.column_dimensions[column_letter].width = width
+                info = workbook.create_sheet("Параметры отчёта")
+                info.append(["Параметр", "Значение"])
+                for name, value in metadata:
+                    info.append([name, value])
+                    if isinstance(value, str):
+                        info.cell(info.max_row, 2).data_type = "s"
 
-            info_sheet = workbook.create_sheet("Параметры отчёта")
-            info_sheet.append(["Параметр", "Значение"])
-            info_sheet.append(["Журнал", self.journal_kind.currentText()])
-            info_sheet.append(["Номер страницы", page_number])
-            info_sheet.append(["Количество событий", self.table.rowCount()])
-            info_sheet.append([
-                "Сформирован, UTC",
-                datetime.now(timezone.utc).strftime("%d.%m.%Y %H:%M:%S"),
-            ])
-            info_sheet.append(["Часовой пояс событий", "UTC"])
-            info_sheet.append([
-                "Область выгрузки",
-                "Только текущая страница журнала, показанная в приложении.",
-            ])
-            info_sheet.append([
-                "Начало, UTC, включительно",
-                export_period.get("start_at", "Не ограничено"),
-            ])
-            info_sheet.append([
-                "Конец, UTC, не включая",
-                export_period.get("end_at", "Не ограничено"),
-            ])
-            info_sheet.column_dimensions["A"].width = 26
-            info_sheet.column_dimensions["B"].width = 70
-            info_sheet["A1"].font = Font(bold=True)
-            info_sheet["B1"].font = Font(bold=True)
-            info_sheet["B7"].alignment = Alignment(wrap_text=True)
-            info_sheet.row_dimensions[7].height = 32
+                info.append([
+                    "Файл сформирован, UTC",
+                    datetime.now(timezone.utc).strftime("%d.%m.%Y %H:%M:%S"),
+                ])
+                info.column_dimensions["A"].width = 38
+                info.column_dimensions["B"].width = 70
+                info["A1"].font = Font(bold=True)
+                info["B1"].font = Font(bold=True)
 
-            with BytesIO() as buffer:
-                workbook.save(buffer)
-                content = buffer.getvalue()
-            workbook.close()
+                with BytesIO() as buffer:
+                    workbook.save(buffer)
+                    content = buffer.getvalue()
+            finally:
+                workbook.close()
 
-            # Записываем через временный файл с последующим commit.
             output = QSaveFile(str(path))
             if not output.open(QIODevice.OpenModeFlag.WriteOnly):
                 raise OSError(output.errorString())
@@ -550,11 +571,9 @@ class AuditWidget(QWidget):
                 raise OSError(output.errorString())
 
         except (OSError, ValueError, IllegalCharacterError):
-            QMessageBox.warning(
-                self,
-                "Ошибка экспорта",
-                "Не удалось сохранить отчёт. Проверьте путь, доступ к папке "
-                "и закройте файл, если он открыт в Excel.",
+            self.message.setText(
+                "Не удалось сохранить отчёт. Проверьте папку "
+                "и закройте файл, если он открыт в Excel."
             )
             return
 
@@ -606,6 +625,124 @@ class AuditWidget(QWidget):
         self.period_enabled.setChecked(False)
         self.applied_period = {}
         self.load(0)
+
+    def export_period(self) -> None:
+        """Запрашивает все события журнала за применённый период."""
+        if self.stopped or self.reply is not None or not self.applied_period:
+            return
+
+        journal_code = self.journal_kind.currentData()
+        journal_title = self.journal_kind.currentText()
+        period = dict(self.applied_period)
+
+        query = QUrlQuery()
+        query.addQueryItem("journal_kind", journal_code)
+        query.addQueryItem("start_at", period["start_at"])
+        query.addQueryItem("end_at", period["end_at"])
+
+        url = QUrl(f"{self.api_url}/audit/export")
+        url.setQuery(query)
+
+        request = QNetworkRequest(url)
+        request.setTransferTimeout(30_000)
+        request.setRawHeader(
+            b"Authorization",
+            f"Bearer {self.token}".encode("utf-8"),
+        )
+
+        self.export_request = (journal_code, journal_title, period)
+        self.message.setText("Получение событий за период…")
+        self.reply = self.network.get(request)
+        self.update_buttons()
+
+    def receive_period_export(self, reply: QNetworkReply) -> None:
+        """Проверяет полную выгрузку и предлагает сохранить её."""
+        try:
+            if self.stopped:
+                return
+
+            status_code = reply.attribute(
+                QNetworkRequest.Attribute.HttpStatusCodeAttribute
+            )
+
+            if (
+                status_code != 200
+                or reply.error() != QNetworkReply.NetworkError.NoError
+            ):
+                messages = {
+                    401: "Сеанс недействителен. Войдите заново.",
+                    403: "Нет прав на выгрузку журнала.",
+                    413: "В периоде больше 10 000 событий. Сузьте период.",
+                }
+                self.message.setText(
+                    messages.get(status_code, "Не удалось получить выгрузку.")
+                )
+                return
+
+            journal_code, journal_title, period = self.export_request
+            data = json.loads(bytes(reply.readAll()))
+
+            if not isinstance(data, dict):
+                raise ValueError("Ожидался объект выгрузки.")
+
+            events = data["events"]
+            count = data["event_count"]
+            if (
+                data["journal_kind"] != journal_code
+                or not isinstance(events, list)
+                or type(count) is not int
+                or count != len(events)
+                or count > 10_000
+            ):
+                raise ValueError("Некорректные параметры выгрузки.")
+
+            # Сравниваем моменты времени, чтобы Z и +00:00 были равнозначны.
+            for name in ("start_at", "end_at"):
+                returned = datetime.fromisoformat(
+                    data[name].replace("Z", "+00:00")
+                )
+                requested = datetime.fromisoformat(
+                    period[name].replace("Z", "+00:00")
+                )
+                if returned != requested:
+                    raise ValueError("Сервер вернул другой период.")
+
+            columns = JOURNAL_COLUMNS[journal_code]
+            headers = [title for _, title in columns]
+            rows = []
+
+            for event in events:
+                if not isinstance(event, dict):
+                    raise ValueError("Некорректное событие.")
+                rows.append([
+                    format_event_value(field, event[field])
+                    for field, _ in columns
+                ])
+
+            exported_at = format_event_value("created_at", data["exported_at"])
+
+            self.save_audit_workbook(
+                suggested_name=f"audit_{journal_code}_period.xlsx",
+                headers=headers,
+                rows=rows,
+                metadata=[
+                    ("Журнал", journal_title),
+                    ("Область выгрузки", "Все события выбранного периода"),
+                    ("Количество событий", count),
+                    ("Начало, UTC, включительно", period["start_at"]),
+                    ("Конец, UTC, не включая", period["end_at"]),
+                    ("Снимок сформирован сервером, UTC", exported_at),
+                    ("Часовой пояс событий", "UTC"),
+                ],
+            )
+
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            self.message.setText("Сервер вернул некорректную выгрузку.")
+        finally:
+            self.export_request = None
+            self.reply = None
+            reply.deleteLater()
+            self.update_buttons()
 
     def stop(self) -> None:
         """Отменяет загрузку и очищает данные при выходе."""
