@@ -15,3 +15,6 @@ scp -P 2222 "LINUX_USER@127.0.0.1:projects/secure-esia-gateway/runtime/tls/ca.cr
 
 ### Проверить с винды (без проверки отзыва!
 curl.exe --ssl-revoke-best-effort --cacert ".\runtime\certs\gateway-ca.crt" "https://127.0.0.1:8443/health")
+
+## python scripts/generate_demo_profiles.py
+## python scripts/generate_demo_profiles.py --oid 900000002 --output runtime/demo-profiles-2
