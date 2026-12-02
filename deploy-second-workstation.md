@@ -1,6 +1,6 @@
 # Развёртывание Secure ESIA Gateway и сборка Windows-клиента
 
-Инструкция рассчитана на Windows x64 и виртуальную машину Debian 13 с сетью VirtualBox NAT. Сервер и новый клиент собирайте из коммита `5d4018fbb99319223c3e7db31483dc1c60c3ac11`. Для запуска с существующим журналом нужен `secure-gateway-demo.dump` с исходного демонстрационного стенда. Для проверки открытия ранее зашифрованных профилей нужны соответствующие ключи хранилища, а для повторного импорта того же OID — ещё и прежний ключ индекса.
+Инструкция рассчитана на Windows x64 и виртуальную машину Debian 13 с сетью VirtualBox NAT. Сервер и новый клиент разворачивайте из текущей версии ветки `main`. После клонирования зафиксируйте фактический коммит командой `git rev-parse HEAD`. Для запуска с существующим журналом нужен `secure-gateway-demo.dump` с исходного демонстрационного стенда. Для проверки открытия ранее зашифрованных профилей нужны соответствующие ключи хранилища, а для повторного импорта того же OID — ещё и прежний ключ индекса.
 
 Для копирования файлов и проверки HTTPS на Windows подготовьте OpenSSH с командой `scp` и `curl.exe`. Для запуска из исходников и сборки дополнительно нужны Git и Python 3.11 или 3.13 x64 с командой `py`. Готовый Windows-комплект запускается без отдельной установки Python. Для приватного репозитория используйте свой доступ к GitHub. Все команды Linux выполняйте под обычным пользователем Debian с правом `sudo`.
 
@@ -25,9 +25,8 @@ sudo apt install git python3-venv postgresql postgresql-client nginx openssl cur
 sudo systemctl enable --now postgresql ssh
 
 cd ~
-git clone https://github.com/Pezu-git/secure-esia-gateway.git
+git clone --branch main https://github.com/Pezu-git/secure-esia-gateway.git
 cd secure-esia-gateway
-git checkout --detach 5d4018fbb99319223c3e7db31483dc1c60c3ac11
 git rev-parse HEAD
 
 python3 -m venv .venv
@@ -364,16 +363,14 @@ if ((-not (Test-Path -LiteralPath $PackageCa -PathType Leaf)) -or
 
 ### 5.2 Запустить Windows-клиент из исходников
 
-Если репозиторий уже клонирован и переключён на указанный коммит, откройте PowerShell в корне проекта и перейдите к следующему блоку.
+Если репозиторий уже клонирован и рабочая копия находится на актуальной версии ветки `main`, откройте PowerShell в корне проекта и перейдите к блоку создания виртуального окружения.
 
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    git clone https://github.com/Pezu-git/secure-esia-gateway.git
+    git clone --branch main https://github.com/Pezu-git/secure-esia-gateway.git
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось клонировать репозиторий.' }
     Set-Location .\secure-esia-gateway
-    git checkout --detach 5d4018fbb99319223c3e7db31483dc1c60c3ac11
-    if ($LASTEXITCODE -ne 0) { throw 'Не удалось переключиться на указанный коммит.' }
     git rev-parse HEAD
 }
 ```
