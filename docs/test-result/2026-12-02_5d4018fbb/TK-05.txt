@@ -1,0 +1,17 @@
+Дата и время, часовой пояс: 2026-12-02 17:02:00 +03:00
+Коммит сервера: 4a17c1522
+Версия Windows-сборки: 4a17c1522
+Имя файла дампа: secure-gateway-demo.dump
+Адрес API из Windows: https://127.0.0.1:8443
+
+Восстановление дампа: secure-gateway-demo.dump
+Миграции достигли head: да
+Служба systemd — is_enable \ active
+Локальный /health: HTTP 200 {"status":"ok","service":"secure-esia-gateway"}
+/health по HTTPS из Windows: HTTP 200 {"status":"ok","service":"secure-esia-gateway"}
+Вход из .exe под аудитором: Вход выполнен
+Прежние события видны в журнале: да
+Выбранный период выгрузки: 16.11.2026 09:00:00 - 02.12.2026 14:41:55
+Имя файла XLSX: audit_users_period.xlsx
+События в XLSX совпадают с журналом: да
+Итог: пройден
