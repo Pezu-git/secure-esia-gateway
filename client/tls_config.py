@@ -1,6 +1,7 @@
 """Проверка TLS и настройка доверия к центру демонстрационного стенда"""
 
 from pathlib import Path
+import sys
 
 from PySide6.QtCore import QByteArray
 from PySide6.QtNetwork import (
@@ -11,7 +12,13 @@ from PySide6.QtNetwork import (
 )
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if getattr(sys, "frozen", False):
+    # В собранном приложении настройки лежат рядом с .exe.
+    PROJECT_ROOT = Path(sys.executable).resolve().parent
+else:
+    # При запуске из исходников поднимаемся из client/ в корень проекта.
+    PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
 CA_CERTIFICATE_PATH = (
     PROJECT_ROOT / "runtime" / "certs" / "gateway-ca.crt"
 )
@@ -29,8 +36,7 @@ def configure_tls() -> None:
     except OSError:
         raise RuntimeError(
             "Не удалось прочитать сертификат центра. "
-            "Поместите gateway-ca.crt в runtime/certs "
-            "Windows-клона проекта."
+            f"Проверьте наличие файла: {CA_CERTIFICATE_PATH}"
         ) from None
 
     certificates = QSslCertificate.fromData(
