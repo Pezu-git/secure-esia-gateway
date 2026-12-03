@@ -4,7 +4,7 @@
 ### Запуск
 python -m uvicorn server.main:app --host 0.0.0.0 --port 8000 --reload
 
-
+python -c "import secrets; print(secrets.token_hex(32))"
 ### На память
 RETURNING возвращает значение только при фактической вставке или обновлении.
 Если условие where исключило обновление, событие не создаётся.
@@ -13,6 +13,9 @@ RETURNING возвращает значение только при фактич
 ## Регистрация ключа python -m server.register_storage_key
 
 ## TLS
+sudo apt install -y nginx openssl
+install -d -m 700 runtime/tls
+cd project_dir
 ```bash
 openssl req -x509 -newkey rsa:3072 -sha256 -days 3650 \
   -noenc \
@@ -65,3 +68,47 @@ openssl verify \
   -verify_ip 127.0.0.1 \
   runtime/tls/server.crt
 ```
+
+sudo install -d -m 700 /etc/nginx/tls
+sudo install -m 644 runtime/tls/server.crt /etc/nginx/tls/server.crt
+sudo install -m 600 runtime/tls/server.key /etc/nginx/tls/server.key
+sudo nano /etc/nginx/sites-available/secure-gateway
+
+```conf
+server {
+    listen 443 ssl;
+    server_name localhost 127.0.0.1;
+
+    ssl_certificate /etc/nginx/tls/server.crt;
+    ssl_certificate_key /etc/nginx/tls/server.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    client_max_body_size 10m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
+}
+```
+
+sudo ln -s /etc/nginx/sites-available/secure-gateway /etc/nginx/sites-enabled/secure-gateway
+sudo nginx -t && sudo systemctl restart nginx
+curl --fail --show-error --cacert runtime/tls/ca.crt https://127.0.0.1:8000/health
+
+
+# Dump
+pg
+```bash
+project_root="$PWD"
+backup_dir="$(mktemp -d "$HOME/secure-gateway-backup.XXXXXX")"
+
+pg_dump --host=127.0.0.1 --username=gateway_app --password \
+  --format=custom --file="$backup_dir/secure_gateway.dump" \
+  secure_gateway
+```
+

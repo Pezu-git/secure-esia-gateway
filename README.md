@@ -30,7 +30,7 @@
 
 ## Полный запуск на новой машине
 
-Используйте [пошаговую инструкцию по развёртыванию и сборке](deploy-second-workstation.md). Она рассчитана на Windows x64 и Debian 13 в VirtualBox NAT. Версия исходников для демонстрации — коммит [`5d4018fbb`](https://github.com/Pezu-git/secure-esia-gateway/commit/5d4018fbb99319223c3e7db31483dc1c60c3ac11).
+Используйте [пошаговую инструкцию по развёртыванию и сборке](deploy-second-workstation.md). Она рассчитана на Windows x64 и Debian 13 в VirtualBox NAT.
 
 1. Подготовьте Debian-ВМ, PostgreSQL и проброс портов SSH и HTTPS.
 2. Восстановите `secure-gateway-demo.dump` из архива сдачи, чтобы сохранить прежние учётные записи и события журнала.
